@@ -99,7 +99,7 @@ extension StatusItemController {
             now: now)
         let fallbackAccount = accountOverride
             ?? (metadata.usesAccountFallback
-                ? self.store.accountInfo(for: target)
+                ? (target == .codex ? self.accountInfoForCodexMenuDisplay() : self.store.accountInfo(for: target))
                 : AccountInfo(email: nil, plan: nil))
         let input = UsageMenuCardView.Model.Input(
             provider: target,
@@ -171,7 +171,13 @@ extension StatusItemController {
         let baseSnapshot: UsageSnapshot? = if surface == .overrideCard {
             override
         } else {
-            override ?? self.store.presentationSnapshot(for: provider)
+            // Provider-specific by design: Codex menu cards use published state so presentation fallback cannot
+            // reconcile auth synchronously; subscription metadata is attached below from already available state.
+            if provider == .codex {
+                override ?? self.store.snapshot(for: provider.instanceID)
+            } else {
+                override ?? self.store.presentationSnapshot(for: provider)
+            }
         }
         return self.subscriptionMetadataSnapshot(baseSnapshot, provider: provider, surface: surface)
     }
@@ -189,7 +195,7 @@ extension StatusItemController {
               cache.snapshot.subscriptionRenewsAt != nil || cache.snapshot.subscriptionExpiresAt != nil,
               let cacheEmail = CodexIdentityResolver.normalizeEmail(cache.accountEmail),
               let currentEmail = CodexIdentityResolver.normalizeEmail(
-                  snapshot.accountEmail(for: .codex) ?? self.store.accountInfo(for: .codex).email),
+                  snapshot.accountEmail(for: .codex) ?? self.accountInfoForCodexMenuDisplay().email),
               cacheEmail == currentEmail
         else { return snapshot }
         return snapshot.withSubscriptionMetadata(
@@ -270,6 +276,30 @@ extension StatusItemController {
 
     func accountInfo(for account: CodexVisibleAccount) -> AccountInfo {
         AccountInfo(email: account.email, plan: account.workspaceLabel)
+    }
+
+    /// Returns a stable, read-only Codex identity for a synchronous menu render. Managed and profile selections
+    /// must not inherit the ambient system account while their first scoped usage snapshot is loading.
+    func accountInfoForCodexMenuDisplay() -> AccountInfo {
+        let activeAccount = self.settings.codexVisibleAccountProjectionForMenuDisplay.flatMap { projection in
+            projection.activeVisibleAccountID.flatMap { activeID in
+                projection.visibleAccounts.first(where: { $0.id == activeID })
+            }
+        } ?? self.lastCodexAccountMenuDisplay?.accounts.first(where: {
+            $0.selectionSource == self.settings.codexActiveSource
+        })
+        guard let activeAccount else {
+            // The controller account is captured from the ambient system home at launch. It is authoritative only
+            // for the live source; a managed/profile selection with no projection must fail closed while reloading.
+            return self.settings.codexActiveSource == .liveSystem
+                ? self.account
+                : AccountInfo(email: nil, plan: nil)
+        }
+
+        if activeAccount.isLive {
+            return self.account
+        }
+        return AccountInfo(email: activeAccount.email, plan: activeAccount.workspaceLabel)
     }
 
     private func quotaWarningMarkerThresholds(provider: UsageProvider, window: QuotaWarningWindow) -> [Int] {

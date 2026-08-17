@@ -78,9 +78,13 @@ extension UsageStore {
         let previousGuard = self.lastCodexAccountScopedRefreshGuard
         self.lastCodexAccountScopedRefreshGuard = currentGuard
 
+        // Published state without an owner guard is not safe to retain across a selection. This can happen when
+        // state was hydrated before the first scoped refresh completed; treating an unknown owner as unchanged
+        // briefly labels the previous account's quota as the newly selected account.
+        let hasUnownedAccountScopedState = previousGuard == nil && self.hasCodexAccountScopedPublishedState
         let accountChanged = previousGuard.map {
             !Self.codexScopedRefreshGuardsMatchAccount($0, currentGuard)
-        } ?? false
+        } ?? hasUnownedAccountScopedState
         guard forceInvalidation || accountChanged else { return false }
 
         let preserveSessionQuotaTransitionState = !forceInvalidation &&
@@ -99,6 +103,39 @@ extension UsageStore {
 
         self.persistWidgetSnapshot(reason: "codex-account-invalidate")
         return true
+    }
+
+    /// Account-scoped Codex state can be published by independent usage, credits, and dashboard paths. Keep this
+    /// predicate aligned with every field cleared or retargeted during a transition so error-only state cannot cross
+    /// the first selection boundary merely because no successful snapshot established an owner guard.
+    private var hasCodexAccountScopedPublishedState: Bool {
+        self.snapshots[.codex] != nil ||
+            self.lastKnownResetSnapshots[.codex] != nil ||
+            self.errors[.codex] != nil ||
+            self.lastSourceLabels[.codex] != nil ||
+            self.lastFetchAttempts[.codex] != nil ||
+            self.accountSnapshots[.codex] != nil ||
+            self.credits != nil ||
+            self.lastCreditsError != nil ||
+            self.lastCreditsSnapshot != nil ||
+            self.lastCreditsSnapshotAccountKey != nil ||
+            self.lastCreditsSource != .none ||
+            self.creditsFailureStreak > 0 ||
+            self.openAIDashboard != nil ||
+            self.lastOpenAIDashboardSnapshot != nil ||
+            self.lastOpenAIDashboardError != nil ||
+            self.openAIDashboardRequiresLogin ||
+            self.openAIDashboardAttachmentAuthorized ||
+            self.lastOpenAIDashboardAttachmentAuthorized ||
+            self.openAIDashboardCookieImportStatus != nil ||
+            self.openAIDashboardCookieImportDebugLog != nil ||
+            self.openAIWebAccountDidChange ||
+            self.lastOpenAIDashboardTargetEmail != nil ||
+            self.lastOpenAIDashboardTargetIsolationKey != nil ||
+            self.lastOpenAIDashboardAttemptAt != nil ||
+            self.lastOpenAIDashboardPageScrapeAt != nil ||
+            self.lastOpenAIDashboardCookieImportAttemptAt != nil ||
+            self.lastOpenAIDashboardCookieImportEmail != nil
     }
 
     func clearCodexPublishedUsageState(preserveSessionQuotaTransitionState: Bool = false) {
@@ -719,6 +756,8 @@ extension UsageStore {
         self.lastOpenAIDashboardAttachmentAuthorized = false
         self.lastOpenAIDashboardError = nil
         self.openAIDashboardCookieImportDebugLog = nil
+        self.lastOpenAIDashboardAttemptAt = nil
+        self.lastOpenAIDashboardPageScrapeAt = nil
         self.lastOpenAIDashboardCookieImportAttemptAt = nil
         self.lastOpenAIDashboardCookieImportEmail = nil
     }

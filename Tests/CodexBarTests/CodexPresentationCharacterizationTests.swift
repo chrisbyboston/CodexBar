@@ -265,7 +265,7 @@ struct CodexPresentationCharacterizationTests {
             provider: .codex,
             store: store,
             settings: settings,
-            account: AccountInfo(email: nil, plan: nil),
+            account: fallback,
             updateReady: false,
             includeContextualActions: false)
 
@@ -317,11 +317,14 @@ struct CodexPresentationCharacterizationTests {
                     loginMethod: nil)),
             provider: .codex)
 
+        // Resolve the filesystem-scoped fallback before entering the synchronous menu-render path.
+        // MenuDescriptor deliberately consumes a captured account and never loads auth state itself.
+        let fallbackAccount = store.accountInfo(for: .codex)
         let descriptor = MenuDescriptor.build(
             provider: .codex,
             store: store,
             settings: settings,
-            account: AccountInfo(email: nil, plan: nil),
+            account: fallbackAccount,
             updateReady: false,
             includeContextualActions: false)
 

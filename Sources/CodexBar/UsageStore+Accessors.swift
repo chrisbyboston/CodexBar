@@ -204,14 +204,32 @@ extension UsageStore {
         return self.statusComponents[provider.instanceID] ?? []
     }
 
-    func accountInfo(for provider: UsageProvider) -> AccountInfo {
-        let now = Date()
+    func cachedAccountInfo(for provider: UsageProvider, now: Date = Date()) -> AccountInfo? {
         let configRevision = self.settings.configRevision
         if let cached = self.accountInfoCache[provider.instanceID],
            cached.isValid(now: now, configRevision: configRevision)
         {
             return cached.account
         }
+        return nil
+    }
+
+    /// Returns a side-effect-free last-known identity even after the short reload-avoidance TTL expires. The config
+    /// revision must still match so an identity captured for a previous account selection is never reused.
+    func lastKnownAccountInfo(for provider: UsageProvider) -> AccountInfo? {
+        let configRevision = self.settings.configRevision
+        guard let cached = self.accountInfoCache[provider.instanceID],
+              cached.configRevision == configRevision
+        else { return nil }
+        return cached.account
+    }
+
+    func accountInfo(for provider: UsageProvider) -> AccountInfo {
+        let now = Date()
+        if let cached = self.cachedAccountInfo(for: provider, now: now) {
+            return cached
+        }
+        let configRevision = self.settings.configRevision
 
         let account: AccountInfo
         // Provider-specific by design: Codex account info must be loaded through its selected filesystem scope.
@@ -231,5 +249,18 @@ extension UsageStore {
             configRevision: configRevision,
             expiresAt: now.addingTimeInterval(self.accountInfoCacheTTL))
         return account
+    }
+
+    /// Returns the account already captured by the controller for Codex so synchronous menu construction never
+    /// reconciles auth files or hashes credentials. Other providers keep their existing lazy lookup behavior.
+    func menuAccountInfo(for provider: UsageProvider, codex: AccountInfo) -> AccountInfo {
+        // Provider-specific by design: Codex menu identity is captured before synchronous rendering begins.
+        provider == .codex ? codex : self.accountInfo(for: provider)
+    }
+
+    func cloudSyncFallbackAccountInfo(for provider: UsageProvider) -> AccountInfo? {
+        // Provider-specific by design: Fleet aliasing may consume last-known, config-matched Codex identity but never
+        // trigger auth loading from synchronous menu construction.
+        provider == .codex ? self.lastKnownAccountInfo(for: provider) : self.accountInfo(for: provider)
     }
 }

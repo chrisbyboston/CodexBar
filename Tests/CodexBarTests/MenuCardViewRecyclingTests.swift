@@ -19,7 +19,7 @@ extension StatusMenuTests {
         return StatusItemController(
             store: store,
             settings: settings,
-            account: UsageFetcher().loadAccountInfo(),
+            account: AccountInfo(email: "menu-test@example.com", plan: "Pro"),
             updater: DisabledUpdaterController(),
             preferencesSelection: PreferencesSelection(),
             statusBar: self.makeStatusBarForTesting())
@@ -261,10 +261,30 @@ extension StatusMenuTests {
             }
         }
         let store = self.makeCodexStore(settings: settings, dashboardAuthorized: false)
+        let managedAccount = ManagedCodexAccount(
+            id: UUID(),
+            email: "managed@example.com",
+            managedHomePath: "/tmp/managed",
+            createdAt: 1,
+            updatedAt: 1,
+            lastAuthenticatedAt: 1)
+        let coldProjectionSnapshot = CodexAccountReconciliationSnapshot(
+            storedAccounts: [managedAccount],
+            activeStoredAccount: nil,
+            liveSystemAccount: ObservedSystemCodexAccount(
+                email: "menu-test@example.com",
+                codexHomePath: "/tmp/live",
+                observedAt: Date()),
+            matchingStoredAccountForLiveSystemAccount: nil,
+            activeSource: .liveSystem,
+            hasUnreadableAddedAccountStore: false)
+        let projectionLoader = CodexAccountSnapshotLoaderProbe(snapshot: coldProjectionSnapshot)
+        settings._test_codexAccountSnapshotLoader = { _ in projectionLoader.load() }
+        defer { settings._test_codexAccountSnapshotLoader = nil }
         let controller = StatusItemController(
             store: store,
             settings: settings,
-            account: UsageFetcher().loadAccountInfo(),
+            account: AccountInfo(email: "menu-test@example.com", plan: "Pro"),
             updater: DisabledUpdaterController(),
             preferencesSelection: PreferencesSelection(),
             statusBar: self.makeStatusBarForTesting())
@@ -280,6 +300,7 @@ extension StatusMenuTests {
         controller.invalidateMenus(allowStaleContentDuringDataRefresh: true)
         controller.populateMenu(menu, provider: .codex)
 
+        #expect(projectionLoader.callCount == 0, "menu rendering must not load Codex auth state")
         #expect(menu.items.count == itemCountBefore, "data-only repopulate should keep row count stable")
         let cardViewsAfter = self.cardViewIdentities(in: menu)
         for (id, identity) in cardViewsBefore {

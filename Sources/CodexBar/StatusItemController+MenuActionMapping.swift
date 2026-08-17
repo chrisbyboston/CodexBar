@@ -26,7 +26,7 @@ extension StatusItemController {
     }
 
     func codexAddAccountSubtitle() -> String? {
-        if self.settings.hasUnreadableManagedCodexAccountStore {
+        if self.settings.codexVisibleAccountProjectionForMenuDisplay?.hasUnreadableAddedAccountStore == true {
             return L("Managed account storage unavailable")
         }
         guard self.managedCodexAccountCoordinator.isAuthenticatingManagedAccount else { return nil }

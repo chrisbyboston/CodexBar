@@ -99,7 +99,7 @@ struct MenuDescriptor {
         var sections: [Section] = []
 
         if let provider {
-            let fallbackAccount = store.accountInfo(for: provider)
+            let fallbackAccount = store.menuAccountInfo(for: provider, codex: account)
             sections.append(Self.usageSection(for: provider, store: store, settings: settings))
             if let accountSection = Self.accountSection(
                 for: provider,
@@ -118,7 +118,7 @@ struct MenuDescriptor {
             }
             if addedUsage {
                 if let accountProvider = Self.accountProviderForCombined(store: store),
-                   let fallbackAccount = Optional(store.accountInfo(for: accountProvider)),
+                   let fallbackAccount = Optional(store.menuAccountInfo(for: accountProvider, codex: account)),
                    let accountSection = Self.accountSection(
                        for: accountProvider,
                        store: store,
@@ -548,7 +548,7 @@ struct MenuDescriptor {
         var entries: [Entry] = []
         let targetProvider = provider ?? store.enabledFirstPartyProviders().first
         let metadata = targetProvider.map { store.metadata(for: $0) }
-        let fallbackAccount = targetProvider.map { store.accountInfo(for: $0) } ?? account
+        let fallbackAccount = targetProvider.map { store.menuAccountInfo(for: $0, codex: account) } ?? account
         let hasAccount = self.hasAccount(for: targetProvider, store: store, account: fallbackAccount)
         let loginContext = targetProvider.map {
             ProviderMenuLoginContext(

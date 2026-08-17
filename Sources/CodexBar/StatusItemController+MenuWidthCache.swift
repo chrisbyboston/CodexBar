@@ -39,7 +39,7 @@ extension StatusItemController {
             provider: provider,
             store: self.store,
             settings: self.settings,
-            account: self.account,
+            account: self.accountInfoForCodexMenuDisplay(),
             managedCodexAccountCoordinator: self.managedCodexAccountCoordinator,
             codexAccountPromotionCoordinator: self.codexAccountPromotionCoordinator,
             updateReady: self.updater.updateStatus.isUpdateReady,

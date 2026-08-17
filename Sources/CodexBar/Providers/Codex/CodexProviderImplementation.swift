@@ -284,7 +284,7 @@ struct CodexProviderImplementation: ProviderImplementation {
 
     @MainActor
     func appendActionMenuEntries(context: ProviderMenuActionContext, entries: inout [ProviderMenuEntry]) {
-        let projection = context.settings.codexVisibleAccountProjection
+        guard let projection = context.settings.codexVisibleAccountProjectionForMenuDisplay else { return }
         guard !projection.visibleAccounts.isEmpty else { return }
 
         let isInteractionBlocked = context.codexAccountPromotionCoordinator?.isInteractionBlocked() ?? false
