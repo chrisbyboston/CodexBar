@@ -161,8 +161,8 @@ extension UsageStore {
             hasDefaultCodexSnapshot = snapshotKeys.contains(AccountSnapshotSyncPayload.accountKey(for: nil))
         }
         if identities.isEmpty || hasDefaultCodexSnapshot {
-            let fallback = self.accountInfo(for: provider)
-            insert(fallback.email)
+            let fallback = self.cloudSyncFallbackAccountInfo(for: provider)
+            insert(fallback?.email)
         }
         return identities
     }

@@ -204,14 +204,22 @@ extension UsageStore {
         return self.statusComponents[provider.instanceID] ?? []
     }
 
-    func accountInfo(for provider: UsageProvider) -> AccountInfo {
-        let now = Date()
+    func cachedAccountInfo(for provider: UsageProvider, now: Date = Date()) -> AccountInfo? {
         let configRevision = self.settings.configRevision
         if let cached = self.accountInfoCache[provider.instanceID],
            cached.isValid(now: now, configRevision: configRevision)
         {
             return cached.account
         }
+        return nil
+    }
+
+    func accountInfo(for provider: UsageProvider) -> AccountInfo {
+        let now = Date()
+        if let cached = self.cachedAccountInfo(for: provider, now: now) {
+            return cached
+        }
+        let configRevision = self.settings.configRevision
 
         let account: AccountInfo
         // Provider-specific by design: Codex account info must be loaded through its selected filesystem scope.
@@ -231,5 +239,19 @@ extension UsageStore {
             configRevision: configRevision,
             expiresAt: now.addingTimeInterval(self.accountInfoCacheTTL))
         return account
+    }
+
+    /// Returns the account already captured by the controller for Codex so synchronous menu construction never
+    /// reconciles auth files or hashes credentials. Other providers keep their existing lazy lookup behavior.
+    func menuAccountInfo(for provider: UsageProvider, codex: AccountInfo) -> AccountInfo {
+        // Provider-specific by design: Codex menu identity is captured before synchronous rendering begins.
+        provider == .codex ? codex : self.accountInfo(for: provider)
+    }
+
+    func cloudSyncFallbackAccountInfo(for provider: UsageProvider) -> AccountInfo? {
+        // Provider-specific by design: Codex auth can change outside SettingsStore, so neither a fresh nor expired
+        // AccountInfo cache entry proves ownership. Fleet consumes reconciled Codex projection/snapshot identities
+        // above and fails closed here rather than suppressing a legitimate remote row with a stale local alias.
+        provider == .codex ? nil : self.accountInfo(for: provider)
     }
 }

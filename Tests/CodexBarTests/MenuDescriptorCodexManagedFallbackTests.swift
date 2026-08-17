@@ -60,11 +60,13 @@ struct MenuDescriptorCodexManagedFallbackTests {
                 identity: nil),
             provider: .codex)
 
+        // Account loading belongs to refresh/setup, not synchronous menu construction.
+        let managedFallback = store.accountInfo(for: .codex)
         let descriptor = MenuDescriptor.build(
             provider: .codex,
             store: store,
             settings: settings,
-            account: fetcher.loadAccountInfo(),
+            account: managedFallback,
             updateReady: false,
             includeContextualActions: false)
 

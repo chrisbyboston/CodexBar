@@ -720,9 +720,6 @@ struct StatusMenuCodexSwitcherTests {
                     accountOrganization: nil,
                     loginMethod: "Pro")),
             provider: .codex)
-        store.lastCodexAccountScopedRefreshGuard = store
-            .currentCodexAccountScopedRefreshGuard(preferCurrentSnapshot: false)
-
         let blocker = BlockingStatusMenuCodexFetchStrategy()
         self.installBlockingCodexProvider(on: store, blocker: blocker)
 
@@ -840,6 +837,7 @@ struct StatusMenuCodexSwitcherTests {
         let managedAccount = ManagedCodexAccount(
             id: managedAccountID,
             email: "same@example.com",
+            workspaceLabel: "Managed Team",
             managedHomePath: managedHome.path,
             createdAt: 1,
             updatedAt: 2,
@@ -870,8 +868,28 @@ struct StatusMenuCodexSwitcherTests {
         let managedVisibleAccount = try #require(projection.visibleAccounts
             .first { $0.storedAccountID == managedAccountID })
 
+        let controller = StatusItemController(
+            store: UsageStore(
+                fetcher: UsageFetcher(environment: [:]),
+                browserDetection: BrowserDetection(cacheTTL: 0),
+                settings: settings,
+                startupBehavior: .testing,
+                environmentBase: [:]),
+            settings: settings,
+            account: AccountInfo(email: "same@example.com", plan: "System Free"),
+            updater: DisabledUpdaterController(),
+            preferencesSelection: PreferencesSelection(),
+            statusBar: self.makeStatusBarForTesting())
+        defer { controller.releaseStatusItemsForTesting() }
+
         #expect(settings.selectCodexVisibleAccount(id: managedVisibleAccount.id))
         #expect(settings.codexActiveSource == .managedAccount(id: managedAccountID))
+        #expect(controller.accountInfoForCodexMenuDisplay().hasIdentity == false)
+
+        _ = settings.codexVisibleAccountProjection
+        let managedFallback = controller.accountInfoForCodexMenuDisplay()
+        #expect(managedFallback.email == "same@example.com")
+        #expect(managedFallback.plan == "Managed Team")
     }
 }
 
@@ -1012,6 +1030,7 @@ extension StatusMenuCodexSwitcherTests {
         settings.mergeIcons = true
         settings.selectedMenuProvider = .codex
         settings.multiAccountMenuLayout = .segmented
+        settings.usageBarsShowUsed = true
 
         let registry = ProviderRegistry.shared
         for provider in UsageProvider.allCases {
@@ -1081,7 +1100,42 @@ extension StatusMenuCodexSwitcherTests {
         #expect(rebuildCount == 1)
 
         await blocker.waitUntilStarted()
+        let siblingAccount = try ManagedCodexAccount(
+            id: #require(UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-222222222222")),
+            email: managedAccount.email,
+            providerAccountID: "sibling-provider-account",
+            managedHomePath: "/tmp/managed-home-sibling",
+            createdAt: 1,
+            updatedAt: 2,
+            lastAuthenticatedAt: 2)
+        try FileManagedCodexAccountStore(fileURL: storeURL).storeAccounts(ManagedCodexAccountSet(
+            version: FileManagedCodexAccountStore.currentVersion,
+            accounts: [managedAccount, siblingAccount]))
+        settings.invalidateCodexAccountReconciliationSnapshotCache()
+        let reconciledProjection = settings.codexVisibleAccountProjection
+        let reconciledActiveID = try #require(reconciledProjection.activeVisibleAccountID)
+        let reconciledActiveAccount = try #require(reconciledProjection.visibleAccounts.first {
+            $0.id == reconciledActiveID
+        })
+        #expect(reconciledActiveID != managedVisibleAccount.id)
+        #expect(reconciledActiveAccount.storedAccountID == managedVisibleAccount.storedAccountID)
+        let rebuildCountBeforeRefreshCompletion = rebuildCount
         await blocker.resume(with: .success(self.snapshot(email: "managed@example.com", percent: 17)))
+        for _ in 0..<100 where store.snapshots[.codex] == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(store.snapshots[.codex]?.accountEmail(for: .codex) == "managed@example.com")
+        for _ in 0..<100 where rebuildCount == rebuildCountBeforeRefreshCompletion {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(rebuildCount > rebuildCountBeforeRefreshCompletion)
+        let completedProjection = settings.codexVisibleAccountProjection
+        let completedActiveID = try #require(completedProjection.activeVisibleAccountID)
+        #expect(completedProjection.visibleAccounts.first { $0.id == completedActiveID }?.storedAccountID ==
+            managedAccountID)
+        let completedModel = try #require(controller.menuCardModel(for: .codex))
+        #expect(completedModel.email == "managed@example.com")
+        #expect(completedModel.metrics.first { $0.id == "primary" }?.percent == 17)
     }
 
     @Test

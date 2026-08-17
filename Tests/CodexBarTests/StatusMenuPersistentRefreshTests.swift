@@ -885,6 +885,14 @@ extension StatusMenuPersistentRefreshTests {
     @Test
     func `live subtitle preserves canonical model error filtering`() throws {
         let settings = self.makeSettings()
+        settings._test_liveSystemCodexAccount = ObservedSystemCodexAccount(
+            email: "test@example.com",
+            workspaceAccountID: "account-test",
+            codexHomePath: "/Users/test/.codex",
+            observedAt: Date(),
+            identity: .providerAccount(id: "account-test"))
+        settings.codexActiveSource = .liveSystem
+        _ = settings.codexVisibleAccountProjection
         let controller = self.makeController(
             settings: settings,
             account: AccountInfo(email: "test@example.com", plan: "pro"))

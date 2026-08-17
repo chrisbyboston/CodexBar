@@ -90,6 +90,7 @@ struct CodexSystemPromotionUITests {
             email: "live@example.com",
             codexHomePath: container.liveHomeURL.path,
             observedAt: Date())
+        _ = container.settings.codexVisibleAccountProjection
 
         let descriptor = MenuDescriptor.build(
             provider: .codex,
@@ -130,6 +131,7 @@ struct CodexSystemPromotionUITests {
             email: "live@example.com",
             codexHomePath: container.liveHomeURL.path,
             observedAt: Date())
+        _ = container.settings.codexVisibleAccountProjection
 
         let descriptor = MenuDescriptor.build(
             provider: .codex,

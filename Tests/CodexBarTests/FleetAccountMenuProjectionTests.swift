@@ -167,7 +167,7 @@ struct FleetAccountMenuProjectionTests {
     }
 
     @Test
-    func `identity less local snapshot also owns the provider email alias`() {
+    func `identity less local snapshot owns the reconciled provider email alias`() {
         let settings = testSettingsStore(suiteName: "FleetAccountMenuProjectionTests-default-email-alias")
         let store = UsageStore(
             fetcher: UsageFetcher(environment: [:]),
@@ -185,10 +185,14 @@ struct FleetAccountMenuProjectionTests {
             updatedAt: Date(timeIntervalSince1970: 100))
         let email = "person@example.com"
         let emailKey = AccountSnapshotSyncPayload.accountKey(for: email)
-        store.accountInfoCache[.codex] = UsageStore.AccountInfoCacheEntry(
-            account: AccountInfo(email: email, plan: nil),
-            configRevision: settings.configRevision,
-            expiresAt: .distantFuture)
+        settings._test_liveSystemCodexAccount = ObservedSystemCodexAccount(
+            email: email,
+            workspaceAccountID: "account-current",
+            codexHomePath: "/Users/test/.codex",
+            observedAt: Date(),
+            identity: .providerAccount(id: "account-current"))
+        settings.codexActiveSource = .liveSystem
+        _ = settings.codexVisibleAccountProjection
         let remote = Self.snapshot(accountKey: emailKey, fetchedAt: Date(timeIntervalSince1970: 200))
         let localAccountKeys = store.cloudSyncLocalAccountKeys(for: .codex)
 
@@ -199,9 +203,104 @@ struct FleetAccountMenuProjectionTests {
             localAccountKeys: localAccountKeys,
             hasLocalUsage: true)
 
-        #expect(localAccountKeys == [AccountSnapshotSyncPayload.accountKey(for: nil), emailKey])
+        let accountIDKey = AccountSnapshotSyncPayload.accountKey(for: "account-current")
+        #expect(Set(localAccountKeys) == [
+            AccountSnapshotSyncPayload.accountKey(for: nil),
+            emailKey,
+            accountIDKey,
+        ])
         #expect(projection.fallback == nil)
         #expect(projection.additionalAccounts.isEmpty)
+    }
+
+    @Test
+    func `expired codex account cache cannot claim a former live account`() {
+        let settings = testSettingsStore(suiteName: "FleetAccountMenuProjectionTests-expired-codex-alias")
+        let store = UsageStore(
+            fetcher: UsageFetcher(environment: [:]),
+            browserDetection: BrowserDetection(cacheTTL: 0),
+            settings: settings,
+            startupBehavior: .testing,
+            environmentBase: [:])
+        store.snapshots[.codex] = UsageSnapshot(
+            primary: RateWindow(
+                usedPercent: 25,
+                windowMinutes: 300,
+                resetsAt: nil,
+                resetDescription: nil),
+            secondary: nil,
+            updatedAt: Date(timeIntervalSince1970: 100))
+        let formerEmail = "former@example.com"
+        let currentEmail = "current@example.com"
+        let formerEmailKey = AccountSnapshotSyncPayload.accountKey(for: formerEmail)
+        let currentEmailKey = AccountSnapshotSyncPayload.accountKey(for: currentEmail)
+        store.accountInfoCache[.codex] = UsageStore.AccountInfoCacheEntry(
+            account: AccountInfo(email: formerEmail, plan: nil),
+            configRevision: settings.configRevision,
+            expiresAt: .distantPast)
+        settings._test_liveSystemCodexAccount = ObservedSystemCodexAccount(
+            email: currentEmail,
+            workspaceAccountID: "account-current",
+            codexHomePath: "/Users/test/.codex",
+            observedAt: Date(),
+            identity: .providerAccount(id: "account-current"))
+        settings.codexActiveSource = .liveSystem
+        _ = settings.codexVisibleAccountProjection
+        let remote = Self.snapshot(accountKey: formerEmailKey, fetchedAt: Date(timeIntervalSince1970: 200))
+
+        let localAccountKeys = store.cloudSyncLocalAccountKeys(for: .codex)
+        let projection = FleetAccountMenuPlanner.projection(
+            provider: .codex,
+            snapshots: [remote],
+            currentDeviceID: settings.iCloudSyncDeviceID,
+            localAccountKeys: localAccountKeys,
+            hasLocalUsage: true)
+
+        let currentAccountIDKey = AccountSnapshotSyncPayload.accountKey(for: "account-current")
+        #expect(Set(localAccountKeys) == [
+            AccountSnapshotSyncPayload.accountKey(for: nil),
+            currentEmailKey,
+            currentAccountIDKey,
+        ])
+        #expect(projection.additionalAccounts.map(\.accountKey) == [formerEmailKey])
+    }
+
+    @Test
+    func `codex fleet alias fails closed without a reconciled projection`() {
+        let settings = testSettingsStore(suiteName: "FleetAccountMenuProjectionTests-no-projection-cache")
+        let store = UsageStore(
+            fetcher: UsageFetcher(environment: [:]),
+            browserDetection: BrowserDetection(cacheTTL: 0),
+            settings: settings,
+            startupBehavior: .testing,
+            environmentBase: [:])
+        store.snapshots[.codex] = UsageSnapshot(
+            primary: RateWindow(
+                usedPercent: 25,
+                windowMinutes: 300,
+                resetsAt: nil,
+                resetDescription: nil),
+            secondary: nil,
+            updatedAt: Date(timeIntervalSince1970: 100))
+        let cachedEmail = "cached@example.com"
+        let cachedEmailKey = AccountSnapshotSyncPayload.accountKey(for: cachedEmail)
+        store.accountInfoCache[.codex] = UsageStore.AccountInfoCacheEntry(
+            account: AccountInfo(email: cachedEmail, plan: nil),
+            configRevision: settings.configRevision,
+            expiresAt: .distantFuture)
+        settings.cachedCodexAccountMenuProjection = nil
+        let remote = Self.snapshot(accountKey: cachedEmailKey, fetchedAt: Date(timeIntervalSince1970: 200))
+
+        let localAccountKeys = store.cloudSyncLocalAccountKeys(for: .codex)
+        let projection = FleetAccountMenuPlanner.projection(
+            provider: .codex,
+            snapshots: [remote],
+            currentDeviceID: settings.iCloudSyncDeviceID,
+            localAccountKeys: localAccountKeys,
+            hasLocalUsage: true)
+
+        #expect(localAccountKeys == [AccountSnapshotSyncPayload.accountKey(for: nil)])
+        #expect(projection.additionalAccounts.map(\.accountKey) == [cachedEmailKey])
     }
 
     @Test

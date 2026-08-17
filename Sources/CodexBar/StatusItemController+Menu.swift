@@ -1066,7 +1066,6 @@ extension StatusItemController {
     @discardableResult
     private func handleCodexVisibleAccountSelection(_ account: CodexVisibleAccount, menu: NSMenu?) -> Bool {
         // Provider-specific by design: managed Codex selection rebuilds after account-scoped reconciliation.
-        let visibleAccountID = account.id
         self.advanceMenuInteraction(for: menu)
         self.settings.selectDisplayedCodexVisibleAccount(account)
         if self.store.prepareCodexAccountScopedRefreshIfNeeded(), let menu {
@@ -1080,11 +1079,14 @@ extension StatusItemController {
                     allowDisabled: true,
                     phaseDidChange: { [weak controller, weak menu, settings] _ in
                         guard let controller, let menu else { return }
-                        guard settings.codexVisibleAccountProjection.activeVisibleAccountID == visibleAccountID
-                        else {
-                            return
-                        }
-                        controller.refreshOpenMenuIfStillVisible(menu, provider: .codex)
+                        let projection = settings.codexVisibleAccountProjection
+                        guard let activeID = projection.activeVisibleAccountID,
+                              let activeAccount = projection.visibleAccounts.first(where: { $0.id == activeID }),
+                              activeAccount.selectionSource == account.selectionSource ||
+                              (account.storedAccountID != nil &&
+                                  activeAccount.storedAccountID == account.storedAccountID)
+                        else { return }
+                        controller.deferSwitcherMenuRebuildIfStillVisible(menu, provider: .codex)
                     })
             }
         }
