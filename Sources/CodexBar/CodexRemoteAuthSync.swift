@@ -241,6 +241,7 @@ struct CodexRemoteHostDiscovery: Sendable {
 enum CodexRemoteAuthSyncFailureReason: Equatable, Sendable {
     case invalidLocalCredential
     case invalidPiCredential
+    case localPiUpdateFailed
     case hostNotConfigured
     case sshUnavailable
     case timedOut
@@ -256,6 +257,8 @@ enum CodexRemoteAuthSyncFailureReason: Equatable, Sendable {
             L("the local credential was not a complete Codex OAuth login")
         case .invalidPiCredential:
             L("the Codex OAuth login could not be converted to Pi's credential format")
+        case .localPiUpdateFailed:
+            L("Pi's local credential could not be updated")
         case .hostNotConfigured:
             L("the approved alias is no longer in SSH config")
         case .sshUnavailable:
@@ -278,6 +281,7 @@ enum CodexRemoteAuthSyncFailureReason: Equatable, Sendable {
 
 enum CodexRemoteAuthSyncDestination: String, Equatable, Sendable {
     case codex
+    case localPi = "local-pi"
     case pi
 }
 
@@ -306,7 +310,15 @@ struct CodexRemoteAuthSyncHostResult: Equatable, Sendable, Identifiable {
     }
 
     var targetDescription: String {
-        self.destination == .pi ? "\(self.host) (Pi)" : self.host
+        switch self.destination {
+        // Provider-specific by design: this sync result distinguishes the Codex target from Pi targets.
+        case .codex:
+            self.host
+        case .localPi:
+            L("this Mac (Pi)")
+        case .pi:
+            "\(self.host) (Pi)"
+        }
     }
 }
 
@@ -327,7 +339,7 @@ struct CodexRemoteAuthSyncReport: Equatable, Sendable {
             "\(result.targetDescription): \(result.failure?.userFacingDescription ?? L("unknown error"))"
         }.joined(separator: "; ")
         return L(
-            "The system account changed on this Mac, but remote credential sync was incomplete. " +
+            "The system account changed on this Mac, but credential sync was incomplete. " +
                 "Use Sync now in Settings to retry. ") + details
     }
 
@@ -793,6 +805,95 @@ struct DefaultCodexRemoteSSHRunner: CodexRemoteSSHRunning, CodexRemotePiSSHRunni
     """#
 }
 
+enum CodexLocalPiRunError: Error, Equatable, Sendable {
+    case piUnavailable
+    case unsafePiAuthFile
+    case piAuthBusy
+    case verificationFailed
+    case updateFailed
+}
+
+protocol CodexLocalPiAuthRunning: Sendable {
+    func installPiOAuthAndVerify(credentialData: Data, fingerprint: String) async throws
+}
+
+struct DefaultCodexLocalPiAuthRunner: CodexLocalPiAuthRunning {
+    private static let maximumOutputBytes = 1024
+    private static let forwardedEnvironmentKeys: Set<String> = [
+        "HOME", "LANG", "LC_ALL", "LC_CTYPE", "LOGNAME", "PATH", "TMPDIR", "USER",
+    ]
+
+    let environment: [String: String]
+    let pythonExecutablePath: String?
+
+    init(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        pythonExecutablePath: String? = nil)
+    {
+        self.environment = environment
+        self.pythonExecutablePath = pythonExecutablePath
+    }
+
+    func installPiOAuthAndVerify(credentialData: Data, fingerprint: String) async throws {
+        guard fingerprint.count == 64, fingerprint.allSatisfy(\.isHexDigit) else {
+            throw CodexLocalPiRunError.verificationFailed
+        }
+        guard let python = self.pythonExecutable() else {
+            throw CodexLocalPiRunError.piUnavailable
+        }
+        let processEnvironment = self.environment.filter { Self.forwardedEnvironmentKeys.contains($0.key) }
+
+        do {
+            let result = try await SubprocessRunner.run(
+                binary: python,
+                arguments: ["-c", DefaultCodexRemoteSSHRunner.remotePiMergeScript, fingerprint],
+                environment: processEnvironment,
+                timeout: 10,
+                maxOutputBytes: Self.maximumOutputBytes,
+                standardInputData: credentialData,
+                label: "sync Codex OAuth to local Pi auth")
+            let expectedOutput = "CODEXBAR_PI_SYNC_OK \(fingerprint)"
+            guard result.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == expectedOutput else {
+                throw CodexLocalPiRunError.verificationFailed
+            }
+        } catch let error as CodexLocalPiRunError {
+            throw error
+        } catch let error as SubprocessRunnerError {
+            switch error {
+            case .binaryNotFound:
+                throw CodexLocalPiRunError.piUnavailable
+            case .timedOut:
+                throw CodexLocalPiRunError.updateFailed
+            case let .nonZeroExit(code, _):
+                switch code {
+                case 51: throw CodexLocalPiRunError.piUnavailable
+                case 52: throw CodexLocalPiRunError.unsafePiAuthFile
+                case 53, 54: throw CodexLocalPiRunError.verificationFailed
+                case 55: throw CodexLocalPiRunError.piAuthBusy
+                default: throw CodexLocalPiRunError.updateFailed
+                }
+            case .launchFailed, .outputTooLarge:
+                throw CodexLocalPiRunError.updateFailed
+            }
+        } catch {
+            throw CodexLocalPiRunError.updateFailed
+        }
+    }
+
+    private func pythonExecutable() -> String? {
+        if let pythonExecutablePath {
+            return FileManager.default.isExecutableFile(atPath: pythonExecutablePath) ? pythonExecutablePath : nil
+        }
+        if FileManager.default.isExecutableFile(atPath: "/usr/bin/python3") {
+            return "/usr/bin/python3"
+        }
+        let path = self.environment["PATH"] ?? "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+        return path.split(separator: ":")
+            .map { String($0) + "/python3" }
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+}
+
 struct CodexPiOAuthCredentialPayload: Equatable, Sendable {
     let data: Data
 
@@ -856,22 +957,27 @@ struct CodexPiOAuthCredentialPayload: Equatable, Sendable {
 
 struct CodexRemoteAuthSynchronizer: Sendable {
     static let maximumCredentialBytes = 1024 * 1024
+    static let localPiHost = "this Mac"
 
     let runner: any CodexRemoteSSHRunning
     let piRunner: any CodexRemotePiSSHRunning
+    let localPiRunner: any CodexLocalPiAuthRunning
 
     init(
         runner: any CodexRemoteSSHRunning = DefaultCodexRemoteSSHRunner(),
-        piRunner: any CodexRemotePiSSHRunning = DefaultCodexRemoteSSHRunner())
+        piRunner: any CodexRemotePiSSHRunning = DefaultCodexRemoteSSHRunner(),
+        localPiRunner: any CodexLocalPiAuthRunning = DefaultCodexLocalPiAuthRunner())
     {
         self.runner = runner
         self.piRunner = piRunner
+        self.localPiRunner = localPiRunner
     }
 
     func sync(
         authData: Data?,
         hosts: [String],
-        piHosts: [String] = []) async -> CodexRemoteAuthSyncReport
+        piHosts: [String] = [],
+        syncLocalPi: Bool = false) async -> CodexRemoteAuthSyncReport
     {
         let sanitizedHosts = RemoteSessionFetcher.sanitizedHosts(hosts).sorted {
             $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
@@ -891,7 +997,13 @@ struct CodexRemoteAuthSynchronizer: Sendable {
                     destination: .pi,
                     failure: .invalidLocalCredential)
             }
-            let results = (codexResults + piResults).sorted(by: Self.sortResults)
+            let localPiResults = syncLocalPi
+                ? [CodexRemoteAuthSyncHostResult(
+                    host: Self.localPiHost,
+                    destination: .localPi,
+                    failure: .invalidLocalCredential)]
+                : []
+            let results = (codexResults + piResults + localPiResults).sorted(by: Self.sortResults)
             return CodexRemoteAuthSyncReport(results: results)
         }
 
@@ -899,9 +1011,39 @@ struct CodexRemoteAuthSynchronizer: Sendable {
         let runner = self.runner
         let piRunner = self.piRunner
         let piCredential = CodexPiOAuthCredentialPayload.make(fromCodexAuthData: authData)
-        return await withTaskGroup(
+        var localResults: [CodexRemoteAuthSyncHostResult] = []
+        if syncLocalPi {
+            if let piCredential {
+                do {
+                    try await self.localPiRunner.installPiOAuthAndVerify(
+                        credentialData: piCredential.data,
+                        fingerprint: CodexAuthFingerprint.fingerprint(data: piCredential.data))
+                    localResults.append(CodexRemoteAuthSyncHostResult(
+                        host: Self.localPiHost,
+                        destination: .localPi,
+                        failure: nil))
+                } catch let error as CodexLocalPiRunError {
+                    localResults.append(CodexRemoteAuthSyncHostResult(
+                        host: Self.localPiHost,
+                        destination: .localPi,
+                        failure: Self.failureReason(for: error)))
+                } catch {
+                    localResults.append(CodexRemoteAuthSyncHostResult(
+                        host: Self.localPiHost,
+                        destination: .localPi,
+                        failure: .localPiUpdateFailed))
+                }
+            } else {
+                localResults.append(CodexRemoteAuthSyncHostResult(
+                    host: Self.localPiHost,
+                    destination: .localPi,
+                    failure: .invalidPiCredential))
+            }
+        }
+
+        let remoteResults = await withTaskGroup(
             of: [CodexRemoteAuthSyncHostResult].self,
-            returning: CodexRemoteAuthSyncReport.self)
+            returning: [CodexRemoteAuthSyncHostResult].self)
         { group in
             for host in sanitizedHosts {
                 group.addTask {
@@ -961,9 +1103,10 @@ struct CodexRemoteAuthSynchronizer: Sendable {
             for await hostResults in group {
                 results.append(contentsOf: hostResults)
             }
-            results.sort(by: Self.sortResults)
-            return CodexRemoteAuthSyncReport(results: results)
+            return results
         }
+        let results = (localResults + remoteResults).sorted(by: Self.sortResults)
+        return CodexRemoteAuthSyncReport(results: results)
     }
 
     static func isValidOAuthCredential(_ data: Data) -> Bool {
@@ -985,6 +1128,16 @@ struct CodexRemoteAuthSynchronizer: Sendable {
         case .piUnavailable: .piUnavailable
         case .unsafePiAuthFile: .unsafePiAuthFile
         case .piAuthBusy: .piAuthBusy
+        }
+    }
+
+    private static func failureReason(for error: CodexLocalPiRunError) -> CodexRemoteAuthSyncFailureReason {
+        switch error {
+        case .piUnavailable: .piUnavailable
+        case .unsafePiAuthFile: .unsafePiAuthFile
+        case .piAuthBusy: .piAuthBusy
+        case .verificationFailed: .verificationFailed
+        case .updateFailed: .localPiUpdateFailed
         }
     }
 
@@ -1018,7 +1171,7 @@ final class SettingsCodexRemoteAuthSyncer: CodexRemoteAuthSyncing {
     private let discovery: CodexRemoteHostDiscovery
     private let synchronizer: CodexRemoteAuthSynchronizer
     /// Provider-specific by design: this syncer is invoked only after a Codex system-account promotion.
-    private let log = CodexBarLog.logger(LogCategories.provider(.codex, scope: "remote-auth-sync"))
+    private let log = CodexBarLog.logger(LogCategories.provider(.codex, scope: "auth-sync"))
 
     init(
         settingsStore: SettingsStore,
@@ -1031,11 +1184,15 @@ final class SettingsCodexRemoteAuthSyncer: CodexRemoteAuthSyncing {
     }
 
     func sync(authData: Data?) async -> CodexRemoteAuthSyncReport? {
-        guard self.settingsStore.codexRemoteAuthSyncEnabled else { return nil }
-        let approvedHosts = self.settingsStore.codexRemoteAuthSyncApprovedHosts
-        guard !approvedHosts.isEmpty else { return nil }
+        let syncLocalPi = self.settingsStore.codexLocalPiAuthSyncEnabled
+        let approvedHosts = self.settingsStore.codexRemoteAuthSyncEnabled
+            ? self.settingsStore.codexRemoteAuthSyncApprovedHosts
+            : []
+        guard syncLocalPi || !approvedHosts.isEmpty else { return nil }
 
-        let configuredHostKeys = Set(self.discovery.discover().map { $0.alias.lowercased() })
+        let configuredHostKeys = approvedHosts.isEmpty
+            ? Set<String>()
+            : Set(self.discovery.discover().map { $0.alias.lowercased() })
         let availableHosts = approvedHosts.filter { configuredHostKeys.contains($0.lowercased()) }
         let availableHostKeys = Set(availableHosts.map { $0.lowercased() })
         let piHosts = self.settingsStore.codexRemotePiAuthSyncApprovedHosts
@@ -1046,7 +1203,8 @@ final class SettingsCodexRemoteAuthSyncer: CodexRemoteAuthSyncing {
         let attemptedReport = await self.synchronizer.sync(
             authData: authData,
             hosts: availableHosts,
-            piHosts: piHosts)
+            piHosts: piHosts,
+            syncLocalPi: syncLocalPi)
         let results = (attemptedReport.results + unavailableResults).sorted {
             let hostComparison = $0.host.localizedCaseInsensitiveCompare($1.host)
             if hostComparison != .orderedSame {
@@ -1058,7 +1216,7 @@ final class SettingsCodexRemoteAuthSyncer: CodexRemoteAuthSyncing {
         for result in report.results {
             if let failure = result.failure {
                 self.log.warning(
-                    "Remote Codex auth sync failed",
+                    "Codex auth sync failed",
                     metadata: [
                         "host": result.host,
                         "destination": result.destination.rawValue,
@@ -1066,7 +1224,7 @@ final class SettingsCodexRemoteAuthSyncer: CodexRemoteAuthSyncing {
                     ])
             } else {
                 self.log.info(
-                    "Remote Codex auth sync verified",
+                    "Codex auth sync verified",
                     metadata: ["host": result.host, "destination": result.destination.rawValue])
             }
         }

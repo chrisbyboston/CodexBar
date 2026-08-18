@@ -6,6 +6,23 @@ import Testing
 @MainActor
 struct CodexAccountsSettingsSectionTests {
     @Test
+    func `local Pi sync is available without any remote connections`() throws {
+        let settings = Self.makeSettingsStore(suite: "CodexAccountsSettingsSectionTests-local-pi")
+        let store = Self.makeUsageStore(settings: settings)
+        settings.codexLocalPiAuthSyncEnabled = true
+
+        let pane = ProvidersPane(
+            settings: settings,
+            store: store,
+            codexRemoteHostCandidates: [])
+        let state = try #require(pane._test_codexAccountsSectionState())
+
+        #expect(state.localPiAuthSyncEnabled)
+        #expect(state.remoteSyncHosts.isEmpty)
+        #expect(state.canSyncAuthNow)
+    }
+
+    @Test
     func `remote sync settings require explicit host approval before syncing`() throws {
         let settings = Self.makeSettingsStore(suite: "CodexAccountsSettingsSectionTests-remote-sync")
         let store = Self.makeUsageStore(settings: settings)
@@ -19,12 +36,14 @@ struct CodexAccountsSettingsSectionTests {
             store: store,
             codexRemoteHostCandidates: candidates)
         var state = try #require(pane._test_codexAccountsSectionState())
+        #expect(state.localPiAuthSyncEnabled == false)
         #expect(state.remoteSyncEnabled == false)
         #expect(state.remoteSyncHosts.map(\.alias) == ["primary-remote", "other"])
         #expect(state.remoteSyncHosts.allSatisfy { !$0.isApproved })
         #expect(state.remoteSyncHosts.allSatisfy { !$0.syncsPiAuth })
-        #expect(state.canSyncRemoteAuthNow == false)
+        #expect(state.canSyncAuthNow == false)
 
+        settings.codexLocalPiAuthSyncEnabled = true
         settings.setCodexRemoteAuthSyncApproved(true, host: "primary-remote")
         settings.setCodexRemotePiAuthSyncApproved(true, host: "primary-remote")
         settings.codexRemoteAuthSyncEnabled = true
@@ -34,13 +53,14 @@ struct CodexAccountsSettingsSectionTests {
             codexRemoteHostCandidates: candidates)
         state = try #require(pane._test_codexAccountsSectionState())
 
+        #expect(state.localPiAuthSyncEnabled)
         #expect(state.remoteSyncEnabled)
         #expect(state.remoteSyncHosts.first?.isApproved == true)
         #expect(state.remoteSyncHosts.first?.isChatGPTConnection == true)
         #expect(state.remoteSyncHosts.first?.isAutoConnectedByChatGPT == true)
         #expect(state.remoteSyncHosts.first?.syncsPiAuth == true)
         #expect(state.remoteSyncHosts.last?.syncsPiAuth == false)
-        #expect(state.canSyncRemoteAuthNow)
+        #expect(state.canSyncAuthNow)
     }
 
     @Test

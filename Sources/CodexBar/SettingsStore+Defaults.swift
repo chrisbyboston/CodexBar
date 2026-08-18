@@ -748,6 +748,14 @@ extension SettingsStore {
         }
     }
 
+    var codexLocalPiAuthSyncEnabled: Bool {
+        get { self.defaultsState.codexLocalPiAuthSyncEnabled }
+        set {
+            self.defaultsState.codexLocalPiAuthSyncEnabled = newValue
+            self.userDefaults.set(newValue, forKey: "codexLocalPiAuthSyncEnabled")
+        }
+    }
+
     var codexRemoteAuthSyncApprovedHosts: [String] {
         get { RemoteSessionFetcher.sanitizedHosts(self.defaultsState.codexRemoteAuthSyncApprovedHostsRaw) }
         set {

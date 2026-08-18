@@ -45,12 +45,13 @@ struct CodexAccountsSectionState: Equatable {
     let isAuthenticatingLiveAccount: Bool
     let isPromotingSystemAccount: Bool
     let notice: CodexAccountsSectionNotice?
+    var localPiAuthSyncEnabled = false
     var remoteSyncEnabled = false
     var remoteSyncHosts: [CodexRemoteSyncHostState] = []
 
-    var canSyncRemoteAuthNow: Bool {
-        self.remoteSyncEnabled &&
-            self.remoteSyncHosts.contains(where: \.isApproved) &&
+    var canSyncAuthNow: Bool {
+        (self.localPiAuthSyncEnabled ||
+            (self.remoteSyncEnabled && self.remoteSyncHosts.contains(where: \.isApproved))) &&
             !self.isPromotingSystemAccount
     }
 
@@ -151,10 +152,11 @@ struct CodexAccountsSectionView: View {
     let removeAccount: (CodexVisibleAccount) -> Void
     let requestSystemVisibleAccount: (String) -> Void
     let addAccount: () -> Void
+    var setLocalPiAuthSyncEnabled: (Bool) -> Void = { _ in }
     var setRemoteSyncEnabled: (Bool) -> Void = { _ in }
     var setRemoteHostApproved: (String, Bool) -> Void = { _, _ in }
     var setRemoteHostPiAuthApproved: (String, Bool) -> Void = { _, _ in }
-    var syncRemoteAuthNow: () -> Void = {}
+    var syncAuthNow: () -> Void = {}
 
     var body: some View {
         Section {
@@ -241,8 +243,15 @@ struct CodexAccountsSectionView: View {
             Text(L("Accounts"))
         }
 
-        if !self.state.remoteSyncHosts.isEmpty {
-            Section {
+        Section {
+            Toggle(
+                L("Sync Codex OAuth to Pi on this Mac"),
+                isOn: Binding(
+                    get: { self.state.localPiAuthSyncEnabled },
+                    set: { self.setLocalPiAuthSyncEnabled($0) }))
+                .disabled(self.state.isPromotingSystemAccount)
+
+            if !self.state.remoteSyncHosts.isEmpty {
                 Toggle(
                     L("Sync the system account to remote Codex connections"),
                     isOn: Binding(
@@ -279,14 +288,23 @@ struct CodexAccountsSectionView: View {
                         }
                     }
                 }
+            }
 
-                Button(self.state.isPromotingSystemAccount ? L("Syncing…") : L("Sync now")) {
-                    self.syncRemoteAuthNow()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(!self.state.canSyncRemoteAuthNow)
+            Button(self.state.isPromotingSystemAccount ? L("Syncing…") : L("Sync now")) {
+                self.syncAuthNow()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(!self.state.canSyncAuthNow)
 
+            Text(L(
+                "Local Pi sync replaces only Pi's openai-codex OAuth credential in " +
+                    "~/.pi/agent/auth.json for this Mac's signed-in user."))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if !self.state.remoteSyncHosts.isEmpty {
                 Text(L(
                     "When the system account changes, CodexBar securely copies its OAuth credential " +
                         "to ~/.codex/auth.json on each approved SSH connection and verifies the result."))
@@ -300,9 +318,9 @@ struct CodexAccountsSectionView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-            } header: {
-                Text(L("Remote Codex"))
             }
+        } header: {
+            Text(L("Credential Sync"))
         }
     }
 

@@ -585,6 +585,8 @@ extension SettingsStore {
         if Self.isRunningTests, userDefaults.object(forKey: "codexExternalOAuthSourcesAllowed") == nil {
             userDefaults.set(false, forKey: "codexExternalOAuthSourcesAllowed")
         }
+        let codexLocalPiAuthSyncEnabled = userDefaults.object(
+            forKey: "codexLocalPiAuthSyncEnabled") as? Bool ?? false
         let codexRemoteAuthSyncEnabled = userDefaults.object(
             forKey: "codexRemoteAuthSyncEnabled") as? Bool ?? false
         let codexRemoteAuthSyncApprovedHostsRaw = userDefaults.stringArray(
@@ -695,6 +697,7 @@ extension SettingsStore {
             claudeModelScopedWeeklyUsageVisible: claudeModelScopedWeeklyUsageVisible,
             codexSparkUsageVisible: codexSparkUsageVisible,
             codexExternalOAuthSourcesAllowed: codexExternalOAuthSourcesAllowed,
+            codexLocalPiAuthSyncEnabled: codexLocalPiAuthSyncEnabled,
             codexRemoteAuthSyncEnabled: codexRemoteAuthSyncEnabled,
             codexRemoteAuthSyncApprovedHostsRaw: codexRemoteAuthSyncApprovedHostsRaw,
             codexRemotePiAuthSyncApprovedHostsRaw: codexRemotePiAuthSyncApprovedHostsRaw,

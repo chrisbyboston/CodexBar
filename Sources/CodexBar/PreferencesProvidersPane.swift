@@ -104,6 +104,9 @@ struct ProvidersPane: View {
                                 await self.addManagedCodexAccount()
                             }
                         },
+                        setLocalPiAuthSyncEnabled: { isEnabled in
+                            self.settings.codexLocalPiAuthSyncEnabled = isEnabled
+                        },
                         setRemoteSyncEnabled: { isEnabled in
                             self.settings.codexRemoteAuthSyncEnabled = isEnabled
                         },
@@ -116,9 +119,9 @@ struct ProvidersPane: View {
                         setRemoteHostPiAuthApproved: { host, isApproved in
                             self.settings.setCodexRemotePiAuthSyncApproved(isApproved, host: host)
                         },
-                        syncRemoteAuthNow: {
+                        syncAuthNow: {
                             Task { @MainActor in
-                                await self.syncCurrentCodexSystemAccountToRemotes()
+                                await self.syncCurrentCodexSystemAccountCredentials()
                             }
                         })
                 }
@@ -291,6 +294,7 @@ struct ProvidersPane: View {
             isAuthenticatingLiveAccount: self.isAuthenticatingLiveCodexAccount,
             isPromotingSystemAccount: self.codexAccountPromotionCoordinator.isPromotingSystemAccount,
             notice: self.codexAccountsNotice ?? degradedNotice,
+            localPiAuthSyncEnabled: self.settings.codexLocalPiAuthSyncEnabled,
             remoteSyncEnabled: self.settings.codexRemoteAuthSyncEnabled,
             remoteSyncHosts: remoteSyncHosts)
     }
@@ -323,7 +327,7 @@ struct ProvidersPane: View {
         }
     }
 
-    func syncCurrentCodexSystemAccountToRemotes() async {
+    func syncCurrentCodexSystemAccountCredentials() async {
         self.codexAccountsNotice = nil
         guard let report = await self.codexAccountPromotionCoordinator.syncCurrentSystemAccount() else { return }
         if let warning = report.warningMessage {
