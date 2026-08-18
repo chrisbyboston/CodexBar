@@ -115,18 +115,33 @@ struct CodexRemoteAuthSettingsPersistenceTests {
         let initial = Self.makeSettingsStore(userDefaults: defaults, configStore: configStore)
         #expect(initial.codexRemoteAuthSyncEnabled == false)
         #expect(initial.codexRemoteAuthSyncApprovedHosts.isEmpty)
+        #expect(initial.codexRemotePiAuthSyncApprovedHosts.isEmpty)
+
+        initial.setCodexRemotePiAuthSyncApproved(true, host: "primary-remote")
+        #expect(initial.codexRemotePiAuthSyncApprovedHosts.isEmpty)
 
         initial.setCodexRemoteAuthSyncApproved(true, host: "primary-remote")
         initial.setCodexRemoteAuthSyncApproved(true, host: "PRIMARY-REMOTE")
         initial.setCodexRemoteAuthSyncApproved(true, host: "-unsafe")
+        initial.setCodexRemotePiAuthSyncApproved(true, host: "primary-remote")
+        initial.setCodexRemotePiAuthSyncApproved(true, host: "PRIMARY-REMOTE")
+        initial.setCodexRemotePiAuthSyncApproved(true, host: "not-approved")
         initial.codexRemoteAuthSyncEnabled = true
 
         let reloaded = Self.makeSettingsStore(userDefaults: defaults, configStore: configStore)
         #expect(reloaded.codexRemoteAuthSyncEnabled)
         #expect(reloaded.codexRemoteAuthSyncApprovedHosts == ["primary-remote"])
+        #expect(reloaded.codexRemotePiAuthSyncApprovedHosts == ["primary-remote"])
 
         reloaded.setCodexRemoteAuthSyncApproved(false, host: "primary-remote")
         #expect(reloaded.codexRemoteAuthSyncApprovedHosts.isEmpty)
+        #expect(reloaded.codexRemotePiAuthSyncApprovedHosts.isEmpty)
+
+        reloaded.codexRemoteAuthSyncApprovedHosts = ["other-remote"]
+        reloaded.setCodexRemotePiAuthSyncApproved(true, host: "other-remote")
+        reloaded.codexRemoteAuthSyncApprovedHosts = []
+        #expect(reloaded.codexRemotePiAuthSyncApprovedHosts.isEmpty)
+        #expect(defaults.stringArray(forKey: "codexRemotePiAuthSyncApprovedHosts") == [])
     }
 
     private static func makeSettingsStore(
@@ -183,13 +198,104 @@ struct CodexRemoteAuthSynchronizerTests {
         let runner = RecordingCodexRemoteSSHRunner()
         let synchronizer = CodexRemoteAuthSynchronizer(runner: runner)
 
-        let invalidReport = await synchronizer.sync(authData: Data("{}".utf8), hosts: ["server-a"])
+        let invalidReport = await synchronizer.sync(
+            authData: Data("{}".utf8),
+            hosts: ["server-b", "server-a"],
+            piHosts: ["SERVER-B"])
         let apiKeyData = try JSONSerialization.data(withJSONObject: ["OPENAI_API_KEY": "sk-test"])
         let apiKeyReport = await synchronizer.sync(authData: apiKeyData, hosts: ["server-b"])
 
-        #expect(invalidReport.failures.first?.failure == .invalidLocalCredential)
+        #expect(invalidReport.failures.map { "\($0.host)#\($0.destination.rawValue)" } == [
+            "server-a#codex",
+            "server-b#codex",
+            "server-b#pi",
+        ])
+        #expect(invalidReport.failures.allSatisfy { $0.failure == .invalidLocalCredential })
         #expect(apiKeyReport.failures.first?.failure == .invalidLocalCredential)
         #expect(await runner.recordedCalls().isEmpty)
+    }
+
+    @Test
+    func `Pi payload contains only the Codex OAuth credential in Pi format`() throws {
+        let authData = try Self.oauthAuthData(
+            accountID: "acct-pi",
+            expirationSeconds: 2_000_000_123)
+
+        let payload = try #require(CodexPiOAuthCredentialPayload.make(fromCodexAuthData: authData))
+        let object = try #require(JSONSerialization.jsonObject(with: payload.data) as? [String: Any])
+
+        #expect(Set(object.keys) == Set(["type", "access", "refresh", "expires", "accountId"]))
+        #expect(object["type"] as? String == "oauth")
+        #expect(object["refresh"] as? String == "refresh-acct-pi")
+        #expect(object["accountId"] as? String == "acct-pi")
+        #expect((object["expires"] as? NSNumber)?.int64Value == 2_000_000_123_000)
+        let expectedAccessToken = try Self.jwt(
+            accountID: "acct-pi",
+            expirationSeconds: 2_000_000_123)
+        #expect(object["access"] as? String == expectedAccessToken)
+    }
+
+    @Test
+    func `Pi payload rejects opaque expired-shape and mismatched-account access tokens`() throws {
+        let opaque = try Self.oauthAuthData(accountID: "acct-opaque")
+        let mismatch = try Self.oauthAuthData(
+            accountID: "acct-stored",
+            accessAccountID: "acct-token",
+            expirationSeconds: 2_000_000_123)
+        let missingExpiration = try Self.oauthAuthData(
+            accountID: "acct-no-exp",
+            accessAccountID: "acct-no-exp",
+            expirationSeconds: nil,
+            usesJWT: true)
+
+        #expect(CodexPiOAuthCredentialPayload.make(fromCodexAuthData: opaque) == nil)
+        #expect(CodexPiOAuthCredentialPayload.make(fromCodexAuthData: mismatch) == nil)
+        #expect(CodexPiOAuthCredentialPayload.make(fromCodexAuthData: missingExpiration) == nil)
+    }
+
+    @Test
+    func `Pi opt in runs only after Codex install on explicitly selected hosts`() async throws {
+        let authData = try Self.oauthAuthData(
+            accountID: "acct-pi-sync",
+            expirationSeconds: 2_000_000_123)
+        let runner = RecordingCodexRemoteSSHRunner()
+        let report = await CodexRemoteAuthSynchronizer(runner: runner, piRunner: runner).sync(
+            authData: authData,
+            hosts: ["server-b", "server-a"],
+            piHosts: ["SERVER-A", "not-approved"])
+
+        #expect(report.results.map { "\($0.host)#\($0.destination.rawValue)" } == [
+            "server-a#codex",
+            "server-a#pi",
+            "server-b#codex",
+        ])
+        #expect(report.failures.isEmpty)
+        #expect(await Set(runner.recordedCalls().map(\.host)) == Set(["server-a", "server-b"]))
+        let piCalls = await runner.recordedPiCalls()
+        #expect(piCalls.map(\.host) == ["server-a"])
+        let piCall = try #require(piCalls.first)
+        let piObject = try #require(JSONSerialization.jsonObject(with: piCall.credentialData) as? [String: Any])
+        #expect(piObject["accountId"] as? String == "acct-pi-sync")
+        #expect(piCall.fingerprint == CodexAuthFingerprint.fingerprint(data: piCall.credentialData))
+    }
+
+    @Test
+    func `failed Codex install does not partially advance Pi`() async throws {
+        let authData = try Self.oauthAuthData(
+            accountID: "acct-no-partial",
+            expirationSeconds: 2_000_000_123)
+        let runner = RecordingCodexRemoteSSHRunner(failures: [
+            "server-a": .connectionFailed(exitCode: 23),
+        ])
+        let report = await CodexRemoteAuthSynchronizer(runner: runner, piRunner: runner).sync(
+            authData: authData,
+            hosts: ["server-a"],
+            piHosts: ["server-a"])
+
+        #expect(report.failures == [CodexRemoteAuthSyncHostResult(
+            host: "server-a",
+            failure: .connectionFailed(exitCode: 23))])
+        #expect(await runner.recordedPiCalls().isEmpty)
     }
 
     @Test
@@ -236,6 +342,127 @@ struct CodexRemoteAuthSynchronizerTests {
         #expect(!arguments.contains("access-acct-atomic"))
         #expect(!arguments.contains("refresh-acct-atomic"))
         #expect(arguments.contains(fingerprint))
+    }
+
+    @Test
+    func `default SSH runner changes only Pi openai-codex credential under the user home`() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("codex-remote-pi-runner-\(UUID().uuidString)", isDirectory: true)
+        let binDirectory = root.appendingPathComponent("bin", isDirectory: true)
+        let remoteHome = root.appendingPathComponent("remote-home", isDirectory: true)
+        let remotePiHome = remoteHome.appendingPathComponent(".pi/agent", isDirectory: true)
+        let sshURL = binDirectory.appendingPathComponent("ssh")
+        let authURL = remotePiHome.appendingPathComponent("auth.json")
+        let argumentsURL = remoteHome.appendingPathComponent("ssh-arguments.txt")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        try FileManager.default.createDirectory(at: binDirectory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: remotePiHome, withIntermediateDirectories: true)
+        let fakeSSH = """
+        #!/bin/sh
+        : > "$HOME/ssh-arguments.txt"
+        for argument do
+          printf '%s\\n' "$argument" >> "$HOME/ssh-arguments.txt"
+          command="$argument"
+        done
+        exec sh -c "$command"
+        """
+        try Data(fakeSSH.utf8).write(to: sshURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sshURL.path)
+
+        let originalObject: [String: Any] = [
+            "version": 2,
+            "fireworks": ["type": "api_key", "key": "unrelated-key"],
+            "openai-codex": [
+                "type": "oauth",
+                "access": "old-access",
+                "refresh": "old-refresh",
+                "expires": 1,
+                "accountId": "old-account",
+            ],
+            "candidates": [
+                "openai-codex": [["id": "candidate-that-must-not-change", "credential": "opaque"]],
+            ],
+        ]
+        let originalData = try JSONSerialization.data(withJSONObject: originalObject, options: [.sortedKeys])
+        try originalData.write(to: authURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: authURL.path)
+
+        let codexAuth = try Self.oauthAuthData(
+            accountID: "acct-pi-atomic",
+            expirationSeconds: 2_000_000_123)
+        let credential = try #require(CodexPiOAuthCredentialPayload.make(fromCodexAuthData: codexAuth))
+        let fingerprint = CodexAuthFingerprint.fingerprint(data: credential.data)
+        let runner = DefaultCodexRemoteSSHRunner(environment: [
+            "HOME": remoteHome.path,
+            "PATH": binDirectory.path + ":/usr/bin:/bin",
+        ], sshExecutablePath: sshURL.path)
+
+        try await runner.installPiOAuthAndVerify(
+            credentialData: credential.data,
+            fingerprint: fingerprint,
+            host: "test-host")
+
+        let installed = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: authURL)) as? [String: Any])
+        let expectedCredential = try #require(JSONSerialization.jsonObject(with: credential.data) as? [String: Any])
+        #expect(try Self.canonicalDataWithoutCodexCredential(installed) ==
+            Self.canonicalDataWithoutCodexCredential(originalObject))
+        #expect((installed["openai-codex"] as? NSDictionary)?.isEqual(to: expectedCredential) == true)
+        let attributes = try FileManager.default.attributesOfItem(atPath: authURL.path)
+        #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+        #expect(try Self.piTransientNames(in: remotePiHome).isEmpty)
+        let arguments = try String(contentsOf: argumentsURL, encoding: .utf8)
+        #expect(!arguments.contains("refresh-acct-pi-atomic"))
+        #expect(!arguments.contains("/var/lib/pi-agent"))
+        #expect(arguments.contains(fingerprint))
+    }
+
+    @Test
+    func `default SSH runner refuses a Pi auth symlink without changing its shared target`() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("codex-remote-pi-symlink-\(UUID().uuidString)", isDirectory: true)
+        let binDirectory = root.appendingPathComponent("bin", isDirectory: true)
+        let remoteHome = root.appendingPathComponent("remote-home", isDirectory: true)
+        let remotePiHome = remoteHome.appendingPathComponent(".pi/agent", isDirectory: true)
+        let sshURL = binDirectory.appendingPathComponent("ssh")
+        let authURL = remotePiHome.appendingPathComponent("auth.json")
+        let sharedURL = root.appendingPathComponent("shared-auth.json")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        try FileManager.default.createDirectory(at: binDirectory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: remotePiHome, withIntermediateDirectories: true)
+        let fakeSSH = """
+        #!/bin/sh
+        for argument do
+          command="$argument"
+        done
+        exec sh -c "$command"
+        """
+        try Data(fakeSSH.utf8).write(to: sshURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sshURL.path)
+        let sharedData = Data(#"{"shared":"must-stay-byte-identical"}"#.utf8)
+        try sharedData.write(to: sharedURL)
+        try FileManager.default.createSymbolicLink(at: authURL, withDestinationURL: sharedURL)
+
+        let codexAuth = try Self.oauthAuthData(
+            accountID: "acct-pi-linked",
+            expirationSeconds: 2_000_000_123)
+        let credential = try #require(CodexPiOAuthCredentialPayload.make(fromCodexAuthData: codexAuth))
+        let runner = DefaultCodexRemoteSSHRunner(environment: [
+            "HOME": remoteHome.path,
+            "PATH": binDirectory.path + ":/usr/bin:/bin",
+        ], sshExecutablePath: sshURL.path)
+
+        await #expect(throws: CodexRemoteSSHRunError.unsafePiAuthFile) {
+            try await runner.installPiOAuthAndVerify(
+                credentialData: credential.data,
+                fingerprint: CodexAuthFingerprint.fingerprint(data: credential.data),
+                host: "test-host")
+        }
+
+        #expect(try Data(contentsOf: sharedURL) == sharedData)
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: authURL.path) == sharedURL.path)
+        #expect(try Self.piTransientNames(in: remotePiHome).isEmpty)
     }
 
     @Test
@@ -304,29 +531,81 @@ struct CodexRemoteAuthSynchronizerTests {
             .filter { $0.hasPrefix(".auth.json.codexbar-backup-") }
     }
 
-    private static func oauthAuthData(accountID: String) throws -> Data {
-        try JSONSerialization.data(withJSONObject: [
+    private static func piTransientNames(in directory: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: directory.path)
+            .filter { $0.hasPrefix(".auth.json.codexbar-") || $0 == "auth.json.lock" }
+    }
+
+    private static func canonicalDataWithoutCodexCredential(_ object: [String: Any]) throws -> Data {
+        var copy = object
+        copy.removeValue(forKey: "openai-codex")
+        return try JSONSerialization.data(withJSONObject: copy, options: [.sortedKeys])
+    }
+
+    private static func oauthAuthData(
+        accountID: String,
+        accessAccountID: String? = nil,
+        expirationSeconds: Int64? = nil,
+        usesJWT: Bool = false) throws -> Data
+    {
+        let accessToken: String = if usesJWT || expirationSeconds != nil {
+            try Self.jwt(accountID: accessAccountID ?? accountID, expirationSeconds: expirationSeconds)
+        } else {
+            "access-\(accountID)"
+        }
+        return try JSONSerialization.data(withJSONObject: [
             "tokens": [
-                "access_token": "access-\(accountID)",
+                "access_token": accessToken,
                 "refresh_token": "refresh-\(accountID)",
                 "account_id": accountID,
             ],
         ], options: [.sortedKeys])
     }
+
+    private static func jwt(accountID: String, expirationSeconds: Int64? = nil) throws -> String {
+        let header = Self.base64URL(Data(#"{"alg":"none"}"#.utf8))
+        var payload: [String: Any] = [
+            "https://api.openai.com/auth": ["chatgpt_account_id": accountID],
+        ]
+        if let expirationSeconds {
+            payload["exp"] = expirationSeconds
+        }
+        let payloadData = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+        return "\(header).\(Self.base64URL(payloadData)).signature"
+    }
+
+    private static func base64URL(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
 }
 
-private actor RecordingCodexRemoteSSHRunner: CodexRemoteSSHRunning {
+private actor RecordingCodexRemoteSSHRunner: CodexRemoteSSHRunning, CodexRemotePiSSHRunning {
     struct Call: Sendable {
         let authData: Data
         let fingerprint: String
         let host: String
     }
 
-    private let failures: [String: CodexRemoteSSHRunError]
-    private var calls: [Call] = []
+    struct PiCall: Sendable {
+        let credentialData: Data
+        let fingerprint: String
+        let host: String
+    }
 
-    init(failures: [String: CodexRemoteSSHRunError] = [:]) {
+    private let failures: [String: CodexRemoteSSHRunError]
+    private let piFailures: [String: CodexRemoteSSHRunError]
+    private var calls: [Call] = []
+    private var piCalls: [PiCall] = []
+
+    init(
+        failures: [String: CodexRemoteSSHRunError] = [:],
+        piFailures: [String: CodexRemoteSSHRunError] = [:])
+    {
         self.failures = failures
+        self.piFailures = piFailures
     }
 
     func installAndVerify(authData: Data, fingerprint: String, host: String) async throws {
@@ -338,6 +617,20 @@ private actor RecordingCodexRemoteSSHRunner: CodexRemoteSSHRunning {
 
     func recordedCalls() -> [Call] {
         self.calls
+    }
+
+    func installPiOAuthAndVerify(credentialData: Data, fingerprint: String, host: String) async throws {
+        self.piCalls.append(PiCall(
+            credentialData: credentialData,
+            fingerprint: fingerprint,
+            host: host))
+        if let failure = self.piFailures[host] {
+            throw failure
+        }
+    }
+
+    func recordedPiCalls() -> [PiCall] {
+        self.piCalls
     }
 }
 
@@ -359,19 +652,25 @@ struct SettingsCodexRemoteAuthSyncerTests {
 
         container.settings.codexRemoteAuthSyncEnabled = true
         container.settings.codexRemoteAuthSyncApprovedHosts = ["primary-remote", "removed-host"]
+        container.settings.setCodexRemotePiAuthSyncApproved(true, host: "primary-remote")
+        container.settings.setCodexRemotePiAuthSyncApproved(true, host: "removed-host")
         let runner = RecordingCodexRemoteSSHRunner()
         let syncer = SettingsCodexRemoteAuthSyncer(
             settingsStore: container.settings,
             discovery: CodexRemoteHostDiscovery(
                 sshConfigURL: configURL,
                 chatGPTStateURL: stateURL),
-            synchronizer: CodexRemoteAuthSynchronizer(runner: runner))
+            synchronizer: CodexRemoteAuthSynchronizer(runner: runner, piRunner: runner))
         let authData = try Self.oauthAuthData()
 
         let report = try #require(await syncer.sync(authData: authData))
 
         #expect(await runner.recordedCalls().map(\.host) == ["primary-remote"])
-        #expect(report.successes.map(\.host) == ["primary-remote"])
+        #expect(await runner.recordedPiCalls().map(\.host) == ["primary-remote"])
+        #expect(report.successes.map { "\($0.host)#\($0.destination.rawValue)" } == [
+            "primary-remote#codex",
+            "primary-remote#pi",
+        ])
         #expect(report.failures == [CodexRemoteAuthSyncHostResult(
             host: "removed-host",
             failure: .hostNotConfigured)])
@@ -396,9 +695,17 @@ struct SettingsCodexRemoteAuthSyncerTests {
     }
 
     private static func oauthAuthData() throws -> Data {
-        try JSONSerialization.data(withJSONObject: [
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "exp": 2_000_000_123,
+            "https://api.openai.com/auth": ["chatgpt_account_id": "acct-settings"],
+        ], options: [.sortedKeys])
+        let encodedPayload = payload.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        return try JSONSerialization.data(withJSONObject: [
             "tokens": [
-                "access_token": "access-settings",
+                "access_token": "header.\(encodedPayload).signature",
                 "refresh_token": "refresh-settings",
                 "account_id": "acct-settings",
             ],

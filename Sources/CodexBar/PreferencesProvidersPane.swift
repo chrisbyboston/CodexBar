@@ -113,6 +113,9 @@ struct ProvidersPane: View {
                                 self.settings.codexRemoteAuthSyncEnabled = true
                             }
                         },
+                        setRemoteHostPiAuthApproved: { host, isApproved in
+                            self.settings.setCodexRemotePiAuthSyncApproved(isApproved, host: host)
+                        },
                         syncRemoteAuthNow: {
                             Task { @MainActor in
                                 await self.syncCurrentCodexSystemAccountToRemotes()
@@ -247,6 +250,7 @@ struct ProvidersPane: View {
         guard provider == .codex else { return nil }
         let projection = self.settings.codexVisibleAccountProjection
         let approvedHostKeys = Set(self.settings.codexRemoteAuthSyncApprovedHosts.map { $0.lowercased() })
+        let piApprovedHostKeys = Set(self.settings.codexRemotePiAuthSyncApprovedHosts.map { $0.lowercased() })
         let discoveredHosts = self.codexRemoteHostCandidates
         let discoveredHostKeys = Set(discoveredHosts.map { $0.alias.lowercased() })
         var remoteSyncHosts = discoveredHosts.map { host in
@@ -255,7 +259,8 @@ struct ProvidersPane: View {
                 isApproved: approvedHostKeys.contains(host.alias.lowercased()),
                 isAvailable: true,
                 isChatGPTConnection: host.source == .chatGPT,
-                isAutoConnectedByChatGPT: host.isAutoConnectedByChatGPT)
+                isAutoConnectedByChatGPT: host.isAutoConnectedByChatGPT,
+                syncsPiAuth: piApprovedHostKeys.contains(host.alias.lowercased()))
         }
         remoteSyncHosts.append(contentsOf: self.settings.codexRemoteAuthSyncApprovedHosts.compactMap { alias in
             guard !discoveredHostKeys.contains(alias.lowercased()) else { return nil }
@@ -264,7 +269,8 @@ struct ProvidersPane: View {
                 isApproved: true,
                 isAvailable: false,
                 isChatGPTConnection: false,
-                isAutoConnectedByChatGPT: false)
+                isAutoConnectedByChatGPT: false,
+                syncsPiAuth: piApprovedHostKeys.contains(alias.lowercased()))
         })
         let degradedNotice: CodexAccountsSectionNotice? = if projection.hasUnreadableAddedAccountStore {
             CodexAccountsSectionNotice(

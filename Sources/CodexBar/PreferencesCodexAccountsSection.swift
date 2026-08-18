@@ -27,6 +27,7 @@ struct CodexRemoteSyncHostState: Equatable, Identifiable {
     let isAvailable: Bool
     let isChatGPTConnection: Bool
     let isAutoConnectedByChatGPT: Bool
+    let syncsPiAuth: Bool
 
     var id: String {
         self.alias.lowercased()
@@ -152,6 +153,7 @@ struct CodexAccountsSectionView: View {
     let addAccount: () -> Void
     var setRemoteSyncEnabled: (Bool) -> Void = { _ in }
     var setRemoteHostApproved: (String, Bool) -> Void = { _, _ in }
+    var setRemoteHostPiAuthApproved: (String, Bool) -> Void = { _, _ in }
     var syncRemoteAuthNow: () -> Void = {}
 
     var body: some View {
@@ -249,20 +251,33 @@ struct CodexAccountsSectionView: View {
                     .disabled(self.state.isPromotingSystemAccount)
 
                 ForEach(self.state.remoteSyncHosts) { host in
-                    Toggle(
-                        isOn: Binding(
-                            get: { host.isApproved },
-                            set: { self.setRemoteHostApproved(host.alias, $0) }))
-                    {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(host.alias)
-                                .font(.subheadline.weight(.semibold))
-                            Text(self.remoteHostDetail(host))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Toggle(
+                            isOn: Binding(
+                                get: { host.isApproved },
+                                set: { self.setRemoteHostApproved(host.alias, $0) }))
+                        {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(host.alias)
+                                    .font(.subheadline.weight(.semibold))
+                                Text(self.remoteHostDetail(host))
+                                    .font(.caption)
+                                    .foregroundStyle(host.isAvailable ? Color.secondary : Color.red)
+                            }
+                        }
+                        .disabled(self.state.isPromotingSystemAccount || (!host.isAvailable && !host.isApproved))
+
+                        if host.isApproved {
+                            Toggle(
+                                L("Also sync Codex OAuth to Pi"),
+                                isOn: Binding(
+                                    get: { host.syncsPiAuth },
+                                    set: { self.setRemoteHostPiAuthApproved(host.alias, $0) }))
                                 .font(.caption)
-                                .foregroundStyle(host.isAvailable ? Color.secondary : Color.red)
+                                .padding(.leading, 18)
+                                .disabled(self.state.isPromotingSystemAccount || !host.isAvailable)
                         }
                     }
-                    .disabled(self.state.isPromotingSystemAccount || (!host.isAvailable && !host.isApproved))
                 }
 
                 Button(self.state.isPromotingSystemAccount ? L("Syncing…") : L("Sync now")) {
@@ -275,6 +290,13 @@ struct CodexAccountsSectionView: View {
                 Text(L(
                     "When the system account changes, CodexBar securely copies its OAuth credential " +
                         "to ~/.codex/auth.json on each approved SSH connection and verifies the result."))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text(L(
+                    "Pi sync is optional per connection. It replaces only Pi's openai-codex OAuth credential " +
+                        "in the SSH user's ~/.pi/agent/auth.json and refuses linked or shared files."))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

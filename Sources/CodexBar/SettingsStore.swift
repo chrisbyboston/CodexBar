@@ -589,6 +589,8 @@ extension SettingsStore {
             forKey: "codexRemoteAuthSyncEnabled") as? Bool ?? false
         let codexRemoteAuthSyncApprovedHostsRaw = userDefaults.stringArray(
             forKey: "codexRemoteAuthSyncApprovedHosts") ?? []
+        let codexRemotePiAuthSyncApprovedHostsRaw = userDefaults.stringArray(
+            forKey: "codexRemotePiAuthSyncApprovedHosts") ?? []
         let openAIWebAccessDefault = userDefaults.object(forKey: "openAIWebAccessEnabled") as? Bool
         let openAIWebAccessEnabled = openAIWebAccessDefault ?? false
         if Self.isRunningTests, openAIWebAccessDefault == nil {
@@ -695,6 +697,7 @@ extension SettingsStore {
             codexExternalOAuthSourcesAllowed: codexExternalOAuthSourcesAllowed,
             codexRemoteAuthSyncEnabled: codexRemoteAuthSyncEnabled,
             codexRemoteAuthSyncApprovedHostsRaw: codexRemoteAuthSyncApprovedHostsRaw,
+            codexRemotePiAuthSyncApprovedHostsRaw: codexRemotePiAuthSyncApprovedHostsRaw,
             openAIWebAccessEnabled: openAIWebAccessEnabled,
             openAIWebBatterySaverEnabled: openAIWebBatterySaverEnabled,
             backgroundWorkLowPowerModePreference: backgroundWorkLowPowerModePreference,

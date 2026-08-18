@@ -65,6 +65,7 @@ struct SettingsDefaultsState {
     var codexExternalOAuthSourcesAllowed: Bool
     var codexRemoteAuthSyncEnabled: Bool
     var codexRemoteAuthSyncApprovedHostsRaw: [String]
+    var codexRemotePiAuthSyncApprovedHostsRaw: [String]
     var openAIWebAccessEnabled: Bool
     var openAIWebBatterySaverEnabled: Bool
     var backgroundWorkLowPowerModePreference: LowPowerModePreference

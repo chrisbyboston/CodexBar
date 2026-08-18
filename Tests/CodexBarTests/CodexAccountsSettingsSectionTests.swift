@@ -22,9 +22,11 @@ struct CodexAccountsSettingsSectionTests {
         #expect(state.remoteSyncEnabled == false)
         #expect(state.remoteSyncHosts.map(\.alias) == ["primary-remote", "other"])
         #expect(state.remoteSyncHosts.allSatisfy { !$0.isApproved })
+        #expect(state.remoteSyncHosts.allSatisfy { !$0.syncsPiAuth })
         #expect(state.canSyncRemoteAuthNow == false)
 
         settings.setCodexRemoteAuthSyncApproved(true, host: "primary-remote")
+        settings.setCodexRemotePiAuthSyncApproved(true, host: "primary-remote")
         settings.codexRemoteAuthSyncEnabled = true
         pane = ProvidersPane(
             settings: settings,
@@ -36,6 +38,8 @@ struct CodexAccountsSettingsSectionTests {
         #expect(state.remoteSyncHosts.first?.isApproved == true)
         #expect(state.remoteSyncHosts.first?.isChatGPTConnection == true)
         #expect(state.remoteSyncHosts.first?.isAutoConnectedByChatGPT == true)
+        #expect(state.remoteSyncHosts.first?.syncsPiAuth == true)
+        #expect(state.remoteSyncHosts.last?.syncsPiAuth == false)
         #expect(state.canSyncRemoteAuthNow)
     }
 

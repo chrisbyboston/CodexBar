@@ -754,6 +754,13 @@ extension SettingsStore {
             let sanitized = RemoteSessionFetcher.sanitizedHosts(newValue)
             self.defaultsState.codexRemoteAuthSyncApprovedHostsRaw = sanitized
             self.userDefaults.set(sanitized, forKey: "codexRemoteAuthSyncApprovedHosts")
+
+            let approvedHostKeys = Set(sanitized.map { $0.lowercased() })
+            let sanitizedPiHosts = RemoteSessionFetcher
+                .sanitizedHosts(self.defaultsState.codexRemotePiAuthSyncApprovedHostsRaw)
+                .filter { approvedHostKeys.contains($0.lowercased()) }
+            self.defaultsState.codexRemotePiAuthSyncApprovedHostsRaw = sanitizedPiHosts
+            self.userDefaults.set(sanitizedPiHosts, forKey: "codexRemotePiAuthSyncApprovedHosts")
         }
     }
 
@@ -768,6 +775,37 @@ extension SettingsStore {
             approved.removeAll { $0.caseInsensitiveCompare(sanitizedHost) == .orderedSame }
         }
         self.codexRemoteAuthSyncApprovedHosts = approved
+    }
+
+    var codexRemotePiAuthSyncApprovedHosts: [String] {
+        get {
+            let remoteHostKeys = Set(self.codexRemoteAuthSyncApprovedHosts.map { $0.lowercased() })
+            return RemoteSessionFetcher.sanitizedHosts(self.defaultsState.codexRemotePiAuthSyncApprovedHostsRaw)
+                .filter { remoteHostKeys.contains($0.lowercased()) }
+        }
+        set {
+            let remoteHostKeys = Set(self.codexRemoteAuthSyncApprovedHosts.map { $0.lowercased() })
+            let sanitized = RemoteSessionFetcher.sanitizedHosts(newValue)
+                .filter { remoteHostKeys.contains($0.lowercased()) }
+            self.defaultsState.codexRemotePiAuthSyncApprovedHostsRaw = sanitized
+            self.userDefaults.set(sanitized, forKey: "codexRemotePiAuthSyncApprovedHosts")
+        }
+    }
+
+    func setCodexRemotePiAuthSyncApproved(_ isApproved: Bool, host: String) {
+        guard let sanitizedHost = RemoteSessionFetcher.sanitizedHosts([host]).first else { return }
+        guard self.codexRemoteAuthSyncApprovedHosts.contains(where: {
+            $0.caseInsensitiveCompare(sanitizedHost) == .orderedSame
+        }) else { return }
+        var approved = self.codexRemotePiAuthSyncApprovedHosts
+        if isApproved {
+            if !approved.contains(where: { $0.caseInsensitiveCompare(sanitizedHost) == .orderedSame }) {
+                approved.append(sanitizedHost)
+            }
+        } else {
+            approved.removeAll { $0.caseInsensitiveCompare(sanitizedHost) == .orderedSame }
+        }
+        self.codexRemotePiAuthSyncApprovedHosts = approved
     }
 
     var openAIWebAccessEnabled: Bool {
