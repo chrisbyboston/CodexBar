@@ -120,6 +120,14 @@ struct CodexBarApp: App {
         }
         .defaultSize(width: SettingsPane.windowWidth, height: SettingsPane.windowHeight)
         .windowResizability(.contentMinSize)
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button(L("Settings...")) {
+                    self.appDelegate.presentSettingsWindow()
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
+        }
     }
 
     private static func applyLanguagePreference(from settings: SettingsStore) {
@@ -350,7 +358,7 @@ private func makeUpdaterController() -> UpdaterProviding {
 #endif
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, SettingsWindowPresenting {
     struct Dependencies {
         let store: UsageStore
         let settings: SettingsStore
@@ -365,6 +373,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let confettiOverlayController = ScreenConfettiOverlayController()
     private let confettiLogger = CodexBarLog.logger(LogCategories.confetti)
     private let dockIconController = DockIconController.shared
+    private lazy var settingsWindowPresenter = SettingsWindowPresenter(
+        makeWindowController: { [weak self] in
+            self?.makeSettingsWindowController()
+        })
     private lazy var memoryPressureMonitor = MemoryPressureMonitor(trimAppCaches: { [weak self] in
         self?.trimRebuildableCachesForMemoryPressure() ?? MemoryPressureCacheTrimSummary()
     })
@@ -386,6 +398,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func configure(_ dependencies: Dependencies) {
+        SettingsWindowPresentationRegistry.shared.presenter = self
         self.store = dependencies.store
         self.settings = dependencies.settings
         self.account = dependencies.account
@@ -461,6 +474,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.ensureStatusController()
         guard let statusController else { return }
         await statusController.runLoginFlowFromSettings(provider: provider)
+    }
+
+    @discardableResult
+    func presentSettingsWindow() -> Bool {
+        self.settingsWindowPresenter.present()
+    }
+
+    private func makeSettingsWindowController() -> NSWindowController? {
+        guard let settings = self.settings,
+              let store = self.store,
+              let selection = self.preferencesSelection,
+              let managedCodexAccountCoordinator = self.managedCodexAccountCoordinator,
+              let codexAccountPromotionCoordinator = self.codexAccountPromotionCoordinator
+        else {
+            CodexBarLog.logger(LogCategories.app)
+                .error("Cannot present Settings before app dependencies are configured")
+            return nil
+        }
+
+        let rootView = PreferencesView(
+            settings: settings,
+            store: store,
+            cloudSyncState: self.cloudSyncState,
+            updater: self.updaterController,
+            selection: selection,
+            managedCodexAccountCoordinator: managedCodexAccountCoordinator,
+            codexAccountPromotionCoordinator: codexAccountPromotionCoordinator,
+            runProviderLoginFlow: { [weak self] provider in
+                await self?.runProviderLoginFlow(provider)
+            })
+        let hostingController = NSHostingController(rootView: rootView)
+        let window = NSWindow(
+            contentRect: NSRect(
+                x: 0,
+                y: 0,
+                width: SettingsPane.windowWidth,
+                height: SettingsPane.windowHeight),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false)
+        let autosaveName = "com_apple_SwiftUI_Settings_window"
+        window.identifier = NSUserInterfaceItemIdentifier(autosaveName)
+        window.title = selection.pane.title
+        window.contentViewController = hostingController
+        window.isReleasedWhenClosed = false
+        window.tabbingMode = .disallowed
+        if !window.setFrameUsingName(autosaveName) {
+            window.center()
+        }
+        window.setFrameAutosaveName(autosaveName)
+        SettingsWindowSizing.enforceMinimumSize(window)
+        return NSWindowController(window: window)
     }
 
     @objc private func handleSessionLimitResetNotification(_ notification: Notification) {

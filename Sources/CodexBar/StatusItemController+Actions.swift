@@ -623,7 +623,7 @@ extension StatusItemController: StatusItemMenuPersistentActionDelegate {
             NSApp.activate(ignoringOtherApps: true)
             let outcome = SettingsWindowOpener.live().open()
             switch outcome {
-            case .settingsSelector:
+            case .presenter, .settingsSelector:
                 break
             case .preferencesSelector:
                 self.menuLogger.warning("Modern Settings action was not handled; used legacy Preferences action")
