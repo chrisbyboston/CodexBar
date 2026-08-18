@@ -6,6 +6,40 @@ import Testing
 @MainActor
 struct CodexAccountsSettingsSectionTests {
     @Test
+    func `remote sync settings require explicit host approval before syncing`() throws {
+        let settings = Self.makeSettingsStore(suite: "CodexAccountsSettingsSectionTests-remote-sync")
+        let store = Self.makeUsageStore(settings: settings)
+        let candidates = [
+            CodexRemoteHostCandidate(alias: "primary-remote", source: .chatGPT, isAutoConnectedByChatGPT: true),
+            CodexRemoteHostCandidate(alias: "other", source: .sshConfig, isAutoConnectedByChatGPT: false),
+        ]
+
+        var pane = ProvidersPane(
+            settings: settings,
+            store: store,
+            codexRemoteHostCandidates: candidates)
+        var state = try #require(pane._test_codexAccountsSectionState())
+        #expect(state.remoteSyncEnabled == false)
+        #expect(state.remoteSyncHosts.map(\.alias) == ["primary-remote", "other"])
+        #expect(state.remoteSyncHosts.allSatisfy { !$0.isApproved })
+        #expect(state.canSyncRemoteAuthNow == false)
+
+        settings.setCodexRemoteAuthSyncApproved(true, host: "primary-remote")
+        settings.codexRemoteAuthSyncEnabled = true
+        pane = ProvidersPane(
+            settings: settings,
+            store: store,
+            codexRemoteHostCandidates: candidates)
+        state = try #require(pane._test_codexAccountsSectionState())
+
+        #expect(state.remoteSyncEnabled)
+        #expect(state.remoteSyncHosts.first?.isApproved == true)
+        #expect(state.remoteSyncHosts.first?.isChatGPTConnection == true)
+        #expect(state.remoteSyncHosts.first?.isAutoConnectedByChatGPT == true)
+        #expect(state.canSyncRemoteAuthNow)
+    }
+
+    @Test
     func `codex accounts section shows live badge only for live only multi account row`() throws {
         let settings = Self.makeSettingsStore(suite: "CodexAccountsSettingsSectionTests-live-badge")
         let store = Self.makeUsageStore(settings: settings)

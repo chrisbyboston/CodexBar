@@ -525,6 +525,10 @@ extension StatusItemController: StatusItemMenuPersistentActionDelegate {
             let result = await self.codexAccountPromotionCoordinator.promote(managedAccountID: managedAccountID)
             if case let .failure(error) = result {
                 self.presentLoginAlert(title: error.title, message: error.message)
+            } else if case let .success(promotion) = result,
+                      let warning = promotion.remoteSyncReport?.warningMessage
+            {
+                self.presentLoginAlert(title: L("Remote Codex sync incomplete"), message: warning)
             }
         }
     }

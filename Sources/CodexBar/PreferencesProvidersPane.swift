@@ -21,6 +21,7 @@ struct ProvidersPane: View {
     let managedCodexAccountCoordinator: ManagedCodexAccountCoordinator
     let codexAccountPromotionCoordinator: CodexAccountPromotionCoordinator
     let codexAmbientLoginRunner: any CodexAmbientLoginRunning
+    let codexRemoteHostCandidates: [CodexRemoteHostCandidate]
     let runProviderLoginFlow: @MainActor (UsageProvider) async -> Void
     @State private var expandedErrors: Set<UsageProvider> = []
     @State private var settingsStatusTextByID: [String: String] = [:]
@@ -37,6 +38,7 @@ struct ProvidersPane: View {
         managedCodexAccountCoordinator: ManagedCodexAccountCoordinator = ManagedCodexAccountCoordinator(),
         codexAccountPromotionCoordinator: CodexAccountPromotionCoordinator? = nil,
         codexAmbientLoginRunner: any CodexAmbientLoginRunning = DefaultCodexAmbientLoginRunner(),
+        codexRemoteHostCandidates: [CodexRemoteHostCandidate]? = nil,
         runProviderLoginFlow: @escaping @MainActor (UsageProvider) async -> Void = { _ in })
     {
         self.provider = provider
@@ -49,6 +51,8 @@ struct ProvidersPane: View {
                 usageStore: store,
                 managedAccountCoordinator: managedCodexAccountCoordinator)
         self.codexAmbientLoginRunner = codexAmbientLoginRunner
+        self.codexRemoteHostCandidates = codexRemoteHostCandidates
+            ?? (SettingsStore.isRunningTests ? [] : CodexRemoteHostDiscovery().discover())
         self.runProviderLoginFlow = runProviderLoginFlow
     }
 
@@ -98,6 +102,20 @@ struct ProvidersPane: View {
                         addAccount: {
                             Task { @MainActor in
                                 await self.addManagedCodexAccount()
+                            }
+                        },
+                        setRemoteSyncEnabled: { isEnabled in
+                            self.settings.codexRemoteAuthSyncEnabled = isEnabled
+                        },
+                        setRemoteHostApproved: { host, isApproved in
+                            self.settings.setCodexRemoteAuthSyncApproved(isApproved, host: host)
+                            if isApproved {
+                                self.settings.codexRemoteAuthSyncEnabled = true
+                            }
+                        },
+                        syncRemoteAuthNow: {
+                            Task { @MainActor in
+                                await self.syncCurrentCodexSystemAccountToRemotes()
                             }
                         })
                 }
@@ -228,6 +246,26 @@ struct ProvidersPane: View {
         // state.
         guard provider == .codex else { return nil }
         let projection = self.settings.codexVisibleAccountProjection
+        let approvedHostKeys = Set(self.settings.codexRemoteAuthSyncApprovedHosts.map { $0.lowercased() })
+        let discoveredHosts = self.codexRemoteHostCandidates
+        let discoveredHostKeys = Set(discoveredHosts.map { $0.alias.lowercased() })
+        var remoteSyncHosts = discoveredHosts.map { host in
+            CodexRemoteSyncHostState(
+                alias: host.alias,
+                isApproved: approvedHostKeys.contains(host.alias.lowercased()),
+                isAvailable: true,
+                isChatGPTConnection: host.source == .chatGPT,
+                isAutoConnectedByChatGPT: host.isAutoConnectedByChatGPT)
+        }
+        remoteSyncHosts.append(contentsOf: self.settings.codexRemoteAuthSyncApprovedHosts.compactMap { alias in
+            guard !discoveredHostKeys.contains(alias.lowercased()) else { return nil }
+            return CodexRemoteSyncHostState(
+                alias: alias,
+                isApproved: true,
+                isAvailable: false,
+                isChatGPTConnection: false,
+                isAutoConnectedByChatGPT: false)
+        })
         let degradedNotice: CodexAccountsSectionNotice? = if projection.hasUnreadableAddedAccountStore {
             CodexAccountsSectionNotice(
                 text: L("managed_account_storage_unreadable"),
@@ -246,7 +284,9 @@ struct ProvidersPane: View {
             isRemovingManagedAccount: self.managedCodexAccountCoordinator.isRemovingManagedAccount,
             isAuthenticatingLiveAccount: self.isAuthenticatingLiveCodexAccount,
             isPromotingSystemAccount: self.codexAccountPromotionCoordinator.isPromotingSystemAccount,
-            notice: self.codexAccountsNotice ?? degradedNotice)
+            notice: self.codexAccountsNotice ?? degradedNotice,
+            remoteSyncEnabled: self.settings.codexRemoteAuthSyncEnabled,
+            remoteSyncHosts: remoteSyncHosts)
     }
 
     func selectCodexVisibleAccount(id: String) async {
@@ -266,6 +306,24 @@ struct ProvidersPane: View {
         let result = await self.codexAccountPromotionCoordinator.promote(managedAccountID: managedAccountID)
         if case let .failure(error) = result {
             self.codexAccountsNotice = CodexAccountsSectionNotice(text: error.message, tone: .warning)
+        } else if case let .success(promotion) = result,
+                  let warning = promotion.remoteSyncReport?.warningMessage
+        {
+            self.codexAccountsNotice = CodexAccountsSectionNotice(text: warning, tone: .warning)
+        } else if case let .success(promotion) = result,
+                  let message = promotion.remoteSyncReport?.successMessage
+        {
+            self.codexAccountsNotice = CodexAccountsSectionNotice(text: message, tone: .secondary)
+        }
+    }
+
+    func syncCurrentCodexSystemAccountToRemotes() async {
+        self.codexAccountsNotice = nil
+        guard let report = await self.codexAccountPromotionCoordinator.syncCurrentSystemAccount() else { return }
+        if let warning = report.warningMessage {
+            self.codexAccountsNotice = CodexAccountsSectionNotice(text: warning, tone: .warning)
+        } else if let message = report.successMessage {
+            self.codexAccountsNotice = CodexAccountsSectionNotice(text: message, tone: .secondary)
         }
     }
 

@@ -87,7 +87,8 @@ final class CodexAccountPromotionTestContainer {
         liveAuthSwapper: (any CodexLiveAuthSwapping)? = nil,
         activeSourceWriter: (any CodexActiveSourceWriting)? = nil,
         snapshotLoader: (any CodexAccountReconciliationSnapshotLoading)? = nil,
-        accountScopedRefresher: (any CodexAccountScopedRefreshing)? = nil)
+        accountScopedRefresher: (any CodexAccountScopedRefreshing)? = nil,
+        remoteAuthSyncer: (any CodexRemoteAuthSyncing)? = nil)
         -> CodexAccountPromotionService
     {
         CodexAccountPromotionService(
@@ -103,6 +104,7 @@ final class CodexAccountPromotionTestContainer {
                 ?? SettingsStoreCodexActiveSourceWriter(settingsStore: self.settings),
             accountScopedRefresher: accountScopedRefresher
                 ?? UsageStoreCodexAccountScopedRefresher(usageStore: self.usageStore),
+            remoteAuthSyncer: remoteAuthSyncer ?? DisabledCodexRemoteAuthSyncer(),
             baseEnvironment: self.baseEnvironment,
             fileManager: .default)
     }

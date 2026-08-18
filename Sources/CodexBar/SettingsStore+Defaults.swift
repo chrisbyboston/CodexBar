@@ -740,6 +740,36 @@ extension SettingsStore {
         }
     }
 
+    var codexRemoteAuthSyncEnabled: Bool {
+        get { self.defaultsState.codexRemoteAuthSyncEnabled }
+        set {
+            self.defaultsState.codexRemoteAuthSyncEnabled = newValue
+            self.userDefaults.set(newValue, forKey: "codexRemoteAuthSyncEnabled")
+        }
+    }
+
+    var codexRemoteAuthSyncApprovedHosts: [String] {
+        get { RemoteSessionFetcher.sanitizedHosts(self.defaultsState.codexRemoteAuthSyncApprovedHostsRaw) }
+        set {
+            let sanitized = RemoteSessionFetcher.sanitizedHosts(newValue)
+            self.defaultsState.codexRemoteAuthSyncApprovedHostsRaw = sanitized
+            self.userDefaults.set(sanitized, forKey: "codexRemoteAuthSyncApprovedHosts")
+        }
+    }
+
+    func setCodexRemoteAuthSyncApproved(_ isApproved: Bool, host: String) {
+        guard let sanitizedHost = RemoteSessionFetcher.sanitizedHosts([host]).first else { return }
+        var approved = self.codexRemoteAuthSyncApprovedHosts
+        if isApproved {
+            if !approved.contains(where: { $0.caseInsensitiveCompare(sanitizedHost) == .orderedSame }) {
+                approved.append(sanitizedHost)
+            }
+        } else {
+            approved.removeAll { $0.caseInsensitiveCompare(sanitizedHost) == .orderedSame }
+        }
+        self.codexRemoteAuthSyncApprovedHosts = approved
+    }
+
     var openAIWebAccessEnabled: Bool {
         get { self.defaultsState.openAIWebAccessEnabled }
         set {

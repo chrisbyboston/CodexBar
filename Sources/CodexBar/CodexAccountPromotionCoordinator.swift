@@ -57,6 +57,13 @@ final class CodexAccountPromotionCoordinator {
         }
     }
 
+    func syncCurrentSystemAccount() async -> CodexRemoteAuthSyncReport? {
+        guard !self.isInteractionBlocked() else { return nil }
+        self.isPromotingSystemAccount = true
+        defer { self.isPromotingSystemAccount = false }
+        return await self.service.syncCurrentSystemAccount()
+    }
+
     func clearError() {
         self.userFacingError = nil
     }

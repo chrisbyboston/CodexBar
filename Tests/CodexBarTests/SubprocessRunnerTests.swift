@@ -10,6 +10,21 @@ import Glibc
 
 struct SubprocessRunnerTests {
     @Test
+    func `streams large standard input data without filling the pipe`() async throws {
+        let payload = Data(repeating: 0x61, count: 512 * 1024)
+        let result = try await SubprocessRunner.run(
+            binary: "/usr/bin/wc",
+            arguments: ["-c"],
+            environment: ProcessInfo.processInfo.environment,
+            timeout: 5,
+            standardInputData: payload,
+            label: "wc large stdin")
+
+        #expect(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "524288")
+        #expect(result.stderr.isEmpty)
+    }
+
+    @Test
     func `reads large stdout without deadlock`() async throws {
         let result = try await SubprocessRunner.run(
             binary: "/usr/bin/python3",

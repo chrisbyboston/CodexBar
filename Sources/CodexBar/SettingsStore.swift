@@ -585,6 +585,10 @@ extension SettingsStore {
         if Self.isRunningTests, userDefaults.object(forKey: "codexExternalOAuthSourcesAllowed") == nil {
             userDefaults.set(false, forKey: "codexExternalOAuthSourcesAllowed")
         }
+        let codexRemoteAuthSyncEnabled = userDefaults.object(
+            forKey: "codexRemoteAuthSyncEnabled") as? Bool ?? false
+        let codexRemoteAuthSyncApprovedHostsRaw = userDefaults.stringArray(
+            forKey: "codexRemoteAuthSyncApprovedHosts") ?? []
         let openAIWebAccessDefault = userDefaults.object(forKey: "openAIWebAccessEnabled") as? Bool
         let openAIWebAccessEnabled = openAIWebAccessDefault ?? false
         if Self.isRunningTests, openAIWebAccessDefault == nil {
@@ -689,6 +693,8 @@ extension SettingsStore {
             claudeModelScopedWeeklyUsageVisible: claudeModelScopedWeeklyUsageVisible,
             codexSparkUsageVisible: codexSparkUsageVisible,
             codexExternalOAuthSourcesAllowed: codexExternalOAuthSourcesAllowed,
+            codexRemoteAuthSyncEnabled: codexRemoteAuthSyncEnabled,
+            codexRemoteAuthSyncApprovedHostsRaw: codexRemoteAuthSyncApprovedHostsRaw,
             openAIWebAccessEnabled: openAIWebAccessEnabled,
             openAIWebBatterySaverEnabled: openAIWebBatterySaverEnabled,
             backgroundWorkLowPowerModePreference: backgroundWorkLowPowerModePreference,

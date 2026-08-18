@@ -21,6 +21,18 @@ struct CodexAccountsSectionNotice: Equatable {
     let tone: Tone
 }
 
+struct CodexRemoteSyncHostState: Equatable, Identifiable {
+    let alias: String
+    let isApproved: Bool
+    let isAvailable: Bool
+    let isChatGPTConnection: Bool
+    let isAutoConnectedByChatGPT: Bool
+
+    var id: String {
+        self.alias.lowercased()
+    }
+}
+
 struct CodexAccountsSectionState: Equatable {
     let visibleAccounts: [CodexVisibleAccount]
     let activeVisibleAccountID: String?
@@ -32,6 +44,14 @@ struct CodexAccountsSectionState: Equatable {
     let isAuthenticatingLiveAccount: Bool
     let isPromotingSystemAccount: Bool
     let notice: CodexAccountsSectionNotice?
+    var remoteSyncEnabled = false
+    var remoteSyncHosts: [CodexRemoteSyncHostState] = []
+
+    var canSyncRemoteAuthNow: Bool {
+        self.remoteSyncEnabled &&
+            self.remoteSyncHosts.contains(where: \.isApproved) &&
+            !self.isPromotingSystemAccount
+    }
 
     var showsActivePicker: Bool {
         self.visibleAccounts.count > 1
@@ -130,6 +150,9 @@ struct CodexAccountsSectionView: View {
     let removeAccount: (CodexVisibleAccount) -> Void
     let requestSystemVisibleAccount: (String) -> Void
     let addAccount: () -> Void
+    var setRemoteSyncEnabled: (Bool) -> Void = { _ in }
+    var setRemoteHostApproved: (String, Bool) -> Void = { _, _ in }
+    var syncRemoteAuthNow: () -> Void = {}
 
     var body: some View {
         Section {
@@ -215,6 +238,60 @@ struct CodexAccountsSectionView: View {
         } header: {
             Text(L("Accounts"))
         }
+
+        if !self.state.remoteSyncHosts.isEmpty {
+            Section {
+                Toggle(
+                    L("Sync the system account to remote Codex connections"),
+                    isOn: Binding(
+                        get: { self.state.remoteSyncEnabled },
+                        set: { self.setRemoteSyncEnabled($0) }))
+                    .disabled(self.state.isPromotingSystemAccount)
+
+                ForEach(self.state.remoteSyncHosts) { host in
+                    Toggle(
+                        isOn: Binding(
+                            get: { host.isApproved },
+                            set: { self.setRemoteHostApproved(host.alias, $0) }))
+                    {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(host.alias)
+                                .font(.subheadline.weight(.semibold))
+                            Text(self.remoteHostDetail(host))
+                                .font(.caption)
+                                .foregroundStyle(host.isAvailable ? Color.secondary : Color.red)
+                        }
+                    }
+                    .disabled(self.state.isPromotingSystemAccount || (!host.isAvailable && !host.isApproved))
+                }
+
+                Button(self.state.isPromotingSystemAccount ? L("Syncing…") : L("Sync now")) {
+                    self.syncRemoteAuthNow()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!self.state.canSyncRemoteAuthNow)
+
+                Text(L(
+                    "When the system account changes, CodexBar securely copies its OAuth credential " +
+                        "to ~/.codex/auth.json on each approved SSH connection and verifies the result."))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } header: {
+                Text(L("Remote Codex"))
+            }
+        }
+    }
+
+    private func remoteHostDetail(_ host: CodexRemoteSyncHostState) -> String {
+        guard host.isAvailable else { return L("No longer present in SSH config") }
+        if host.isChatGPTConnection {
+            return host.isAutoConnectedByChatGPT
+                ? L("ChatGPT connection · auto-connect enabled")
+                : L("ChatGPT connection")
+        }
+        return L("SSH config connection")
     }
 
     private var activeSelectionBinding: Binding<String>? {

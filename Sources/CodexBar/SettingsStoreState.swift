@@ -63,6 +63,8 @@ struct SettingsDefaultsState {
     var claudeModelScopedWeeklyUsageVisible: Bool
     var codexSparkUsageVisible: Bool
     var codexExternalOAuthSourcesAllowed: Bool
+    var codexRemoteAuthSyncEnabled: Bool
+    var codexRemoteAuthSyncApprovedHostsRaw: [String]
     var openAIWebAccessEnabled: Bool
     var openAIWebBatterySaverEnabled: Bool
     var backgroundWorkLowPowerModePreference: LowPowerModePreference

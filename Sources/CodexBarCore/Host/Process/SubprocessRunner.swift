@@ -72,6 +72,21 @@ public enum SubprocessRunner {
         }
     }
 
+    private final class StandardInputWriter: @unchecked Sendable {
+        private let pipe: Pipe
+        private let data: Data
+
+        init(pipe: Pipe, data: Data) {
+            self.pipe = pipe
+            self.data = data
+        }
+
+        func writeAndClose() {
+            defer { try? self.pipe.fileHandleForWriting.close() }
+            try? self.pipe.fileHandleForWriting.write(contentsOf: self.data)
+        }
+    }
+
     private static func timeoutInterval(_ timeout: TimeInterval) -> DispatchTimeInterval {
         guard timeout.isFinite else {
             return .seconds(Int.max)
@@ -183,6 +198,7 @@ public enum SubprocessRunner {
         // fail-closed rejection by supplying an explicit limit.
         maxOutputBytes: Int? = nil,
         standardInput: Any? = nil,
+        standardInputData: Data? = nil,
         currentDirectoryURL: URL? = nil,
         acceptsNonZeroExit: Bool = false,
         label: String) async throws -> SubprocessResult
@@ -207,7 +223,11 @@ public enum SubprocessRunner {
         let stderrPipe = Pipe()
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
-        process.standardInput = standardInput
+        precondition(
+            standardInput == nil || standardInputData == nil,
+            "Pass either standardInput or standardInputData, not both.")
+        let standardInputPipe = standardInputData.map { _ in Pipe() }
+        process.standardInput = standardInputPipe ?? standardInput
         let normalizedMaxOutputBytes = maxOutputBytes.map { max(0, $0) }
         let captureMaxBytes = normalizedMaxOutputBytes.map { limit in
             limit == Int.max ? Int.max : limit + 1
@@ -224,11 +244,23 @@ public enum SubprocessRunner {
             try process.run()
         } catch {
             process.terminationHandler = nil
+            try? standardInputPipe?.fileHandleForWriting.close()
+            try? standardInputPipe?.fileHandleForReading.close()
             stdoutCapture.stop()
             stdoutPipe.fileHandleForWriting.closeFile()
             stderrCapture.stop()
             stderrPipe.fileHandleForWriting.closeFile()
             throw SubprocessRunnerError.launchFailed(error.localizedDescription)
+        }
+        // The child owns its duplicated read descriptor after launch. Keeping the
+        // parent's copy open could strand the writer if the child exits before
+        // consuming a large payload, because the pipe would still appear readable.
+        try? standardInputPipe?.fileHandleForReading.close()
+        if let standardInputPipe, let standardInputData {
+            let writer = StandardInputWriter(pipe: standardInputPipe, data: standardInputData)
+            DispatchQueue.global(qos: .userInitiated).async {
+                writer.writeAndClose()
+            }
         }
         stdoutCapture.start()
         stderrCapture.start()

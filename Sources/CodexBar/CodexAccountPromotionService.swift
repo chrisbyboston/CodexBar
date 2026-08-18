@@ -131,6 +131,7 @@ struct CodexAccountPromotionResult: Equatable {
     let displacedLiveDisposition: DisplacedLiveDisposition
     let didMutateLiveAuth: Bool
     let resultingActiveSource: CodexActiveSource
+    let remoteSyncReport: CodexRemoteAuthSyncReport?
 }
 
 enum CodexAccountPromotionError: Error, Equatable {
@@ -157,6 +158,7 @@ final class CodexAccountPromotionService {
     private let liveAuthSwapper: any CodexLiveAuthSwapping
     private let activeSourceWriter: any CodexActiveSourceWriting
     private let accountScopedRefresher: any CodexAccountScopedRefreshing
+    private let remoteAuthSyncer: any CodexRemoteAuthSyncing
     private let baseEnvironment: [String: String]
     private let fileManager: FileManager
 
@@ -170,6 +172,7 @@ final class CodexAccountPromotionService {
         liveAuthSwapper: any CodexLiveAuthSwapping,
         activeSourceWriter: any CodexActiveSourceWriting,
         accountScopedRefresher: any CodexAccountScopedRefreshing,
+        remoteAuthSyncer: any CodexRemoteAuthSyncing = DisabledCodexRemoteAuthSyncer(),
         baseEnvironment: [String: String] = ProcessInfo.processInfo.environment,
         fileManager: FileManager = .default)
     {
@@ -182,6 +185,7 @@ final class CodexAccountPromotionService {
         self.liveAuthSwapper = liveAuthSwapper
         self.activeSourceWriter = activeSourceWriter
         self.accountScopedRefresher = accountScopedRefresher
+        self.remoteAuthSyncer = remoteAuthSyncer
         self.baseEnvironment = baseEnvironment
         self.fileManager = fileManager
     }
@@ -202,6 +206,7 @@ final class CodexAccountPromotionService {
             liveAuthSwapper: DefaultCodexLiveAuthSwapper(),
             activeSourceWriter: SettingsStoreCodexActiveSourceWriter(settingsStore: settingsStore),
             accountScopedRefresher: UsageStoreCodexAccountScopedRefresher(usageStore: usageStore),
+            remoteAuthSyncer: SettingsCodexRemoteAuthSyncer(settingsStore: settingsStore),
             baseEnvironment: baseEnvironment,
             fileManager: fileManager)
     }
@@ -219,12 +224,17 @@ final class CodexAccountPromotionService {
         if let resultingActiveSource = self.convergedActiveSource(for: context) {
             self.activeSourceWriter.writeCodexActiveSource(resultingActiveSource)
             await self.accountScopedRefresher.refreshCodexAccountScopedState(allowDisabled: true)
+            let remoteSyncReport = await self.remoteAuthSyncer.sync(
+                authData: self.currentLiveAuthData(
+                    homeURL: context.live.homeURL,
+                    fallback: self.preparedLiveAuthData(from: context.live)))
             return CodexAccountPromotionResult(
                 targetManagedAccountID: id,
                 outcome: .convergedNoOp,
                 displacedLiveDisposition: .none,
                 didMutateLiveAuth: false,
-                resultingActiveSource: resultingActiveSource)
+                resultingActiveSource: resultingActiveSource,
+                remoteSyncReport: remoteSyncReport)
         }
 
         let targetAuthMaterial = try self.requiredTargetAuthMaterial(from: context.target)
@@ -243,13 +253,26 @@ final class CodexAccountPromotionService {
 
         self.activeSourceWriter.writeCodexActiveSource(.liveSystem)
         await self.accountScopedRefresher.refreshCodexAccountScopedState(allowDisabled: true)
+        let remoteSyncReport = await self.remoteAuthSyncer.sync(
+            authData: self.currentLiveAuthData(
+                homeURL: context.live.homeURL,
+                fallback: targetAuthMaterial.rawData))
 
         return CodexAccountPromotionResult(
             targetManagedAccountID: id,
             outcome: .promoted,
             displacedLiveDisposition: executionResult.displacedLiveDisposition,
             didMutateLiveAuth: true,
-            resultingActiveSource: .liveSystem)
+            resultingActiveSource: .liveSystem,
+            remoteSyncReport: remoteSyncReport)
+    }
+
+    func syncCurrentSystemAccount() async -> CodexRemoteAuthSyncReport? {
+        let liveHomeURL = CodexHomeScope.ambientHomeURL(
+            env: self.baseEnvironment,
+            fileManager: self.fileManager)
+        return await self.remoteAuthSyncer.sync(
+            authData: try? self.authMaterialReader.readAuthData(homeURL: liveHomeURL))
     }
 
     nonisolated static func authFileURL(for homeURL: URL) -> URL {
@@ -306,6 +329,19 @@ final class CodexAccountPromotionService {
             throw CodexAccountPromotionError.targetManagedAccountAuthMissing
         case .unreadable:
             throw CodexAccountPromotionError.targetManagedAccountAuthUnreadable
+        }
+    }
+
+    private func currentLiveAuthData(homeURL: URL, fallback: Data?) -> Data? {
+        (try? self.authMaterialReader.readAuthData(homeURL: homeURL)) ?? fallback
+    }
+
+    private func preparedLiveAuthData(from live: PreparedLiveAccount) -> Data? {
+        switch live.homeState {
+        case let .apiKeyOnly(authMaterial), let .readable(authMaterial):
+            authMaterial.rawData
+        case .missing, .unreadable:
+            nil
         }
     }
 }
