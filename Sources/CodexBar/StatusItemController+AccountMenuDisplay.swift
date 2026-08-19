@@ -104,7 +104,7 @@ extension StatusItemController {
         guard projection.visibleAccounts.count > 1 else { return nil }
         let showAll = self.settings.multiAccountMenuLayout == .stacked
         let accounts = showAll
-            ? self.store.limitedCodexVisibleAccounts(
+            ? self.store.orderedCodexVisibleAccountsForMenu(
                 projection.visibleAccounts,
                 snapshots: self.store.codexAccountSnapshots,
                 activeVisibleAccountID: projection.activeVisibleAccountID)

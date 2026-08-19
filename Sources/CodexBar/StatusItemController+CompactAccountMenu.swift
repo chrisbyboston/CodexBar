@@ -8,12 +8,14 @@ import CodexBarCore
 extension StatusItemController {
     func compactAccountPlan(
         for provider: UsageProvider,
-        accounts: [ProviderAccountUsageSnapshot]) -> AccountMenuLayoutPlanner.Plan
+        accounts: [ProviderAccountUsageSnapshot],
+        forceHealthyTailExpanded: Bool = false) -> AccountMenuLayoutPlanner.Plan
     {
         AccountMenuLayoutPlanner.plan(
             accounts: accounts,
             expandedAccountIDs: self.compactAccountExpandedIDs,
-            healthyTailExpanded: self.compactAccountExpandedHealthyTailProviders.contains(provider.instanceID))
+            healthyTailExpanded: forceHealthyTailExpanded ||
+                self.compactAccountExpandedHealthyTailProviders.contains(provider.instanceID))
     }
 
     struct CompactAccountMenuRendering {
@@ -69,7 +71,12 @@ extension StatusItemController {
     {
         guard !display.showsWorkspaceGroups else { return false }
         let projected = Self.projectedCodexAccounts(display: display)
-        let plan = self.compactAccountPlan(for: .codex, accounts: projected)
+        // Stacked is Codex's explicit all-account view. Keep each healthy
+        // account visible instead of folding the tail into a summary row.
+        let plan = self.compactAccountPlan(
+            for: .codex,
+            accounts: projected,
+            forceHealthyTailExpanded: true)
         guard plan.usesCompactLayout else { return false }
         let snapshotsByAccountID = Dictionary(
             uniqueKeysWithValues: display.snapshots.map { ($0.account.id, $0) })

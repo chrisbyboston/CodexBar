@@ -159,4 +159,101 @@ final class StatusMenuCompactAccountLayoutTests: XCTestCase {
         XCTAssertNotNil(projected[3].error)
         XCTAssertNil(projected[0].error)
     }
+
+    func test_codexStackedAccountOrderingDoesNotApplyTokenAccountLimit() {
+        let settings = self.makeSettings()
+        let fetcher = UsageFetcher()
+        let store = UsageStore(
+            fetcher: fetcher,
+            browserDetection: BrowserDetection(cacheTTL: 0),
+            settings: settings)
+        let accounts = (1...8).map { index in
+            CodexVisibleAccount(
+                id: "account-\(index)",
+                email: "codex\(index)@example.com",
+                storedAccountID: nil,
+                selectionSource: .liveSystem,
+                isActive: index == 8,
+                isLive: true,
+                canReauthenticate: false,
+                canRemove: false)
+        }
+
+        let ordered = store.orderedCodexVisibleAccountsForMenu(
+            accounts,
+            activeVisibleAccountID: "account-8")
+
+        XCTAssertEqual(ordered.count, 8)
+        XCTAssertEqual(ordered.first?.id, "account-8")
+        XCTAssertEqual(Set(ordered.map(\.id)), Set(accounts.map(\.id)))
+    }
+
+    func test_codexCompactStackedMenuKeepsEveryHealthyAccountVisible() {
+        self.disableMenuCardsForTesting()
+        let settings = self.makeSettings()
+        let accounts = (1...8).map { index in
+            CodexVisibleAccount(
+                id: "account-\(index)",
+                email: "codex\(index)@example.com",
+                storedAccountID: nil,
+                selectionSource: .liveSystem,
+                isActive: index == 1,
+                isLive: true,
+                canReauthenticate: false,
+                canRemove: false)
+        }
+        let snapshots = accounts.map { account in
+            CodexAccountUsageSnapshot(
+                account: account,
+                snapshot: self.snapshot(usedPercent: 10),
+                error: nil,
+                sourceLabel: "test")
+        }
+        let display = CodexAccountMenuDisplay(
+            accounts: accounts,
+            snapshots: snapshots,
+            activeVisibleAccountID: "account-1",
+            layout: .stacked)
+        let fetcher = UsageFetcher()
+        let store = UsageStore(
+            fetcher: fetcher,
+            browserDetection: BrowserDetection(cacheTTL: 0),
+            settings: settings)
+        let controller = StatusItemController(
+            store: store,
+            settings: settings,
+            account: fetcher.loadAccountInfo(),
+            updater: DisabledUpdaterController(),
+            preferencesSelection: PreferencesSelection(),
+            statusBar: testStatusBar())
+        defer { controller.releaseStatusItemsForTesting() }
+        let menu = NSMenu()
+        let context = StatusItemController.MenuCardContext(
+            currentProvider: .codex,
+            selectedProvider: .codex,
+            menuWidth: 560,
+            codexAccountDisplay: display,
+            tokenAccountDisplay: nil,
+            openAIContext: StatusItemController.OpenAIWebContext(
+                hasUsageBreakdown: false,
+                hasCreditsHistory: false,
+                hasCostHistory: false,
+                canShowBuyCredits: false,
+                hasOpenAIWebMenuItems: false))
+
+        XCTAssertTrue(controller.addCompactCodexAccountMenuIfPlanned(
+            display: display,
+            to: menu,
+            captureMenu: menu,
+            context: context))
+
+        let ids = menu.items.compactMap { $0.representedObject as? String }
+            .filter { $0.hasPrefix("codexAccount") }
+        XCTAssertEqual(ids.count, 8)
+        XCTAssertEqual(ids.first, "codexAccountCard-account-1")
+        XCTAssertFalse(ids.contains("codexAccountCollapsed"))
+        XCTAssertEqual(
+            Set(ids.dropFirst()),
+            Set((2...8).map { "codexAccountCompact-account-\($0)" }))
+    }
 }

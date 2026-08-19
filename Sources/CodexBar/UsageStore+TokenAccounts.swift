@@ -217,7 +217,7 @@ extension UsageStore {
 
     func refreshCodexVisibleAccountsForMenu(generation: UInt64? = nil) async {
         let projection = self.freshCodexVisibleAccountProjectionForAccountRefresh()
-        let accounts = self.limitedCodexVisibleAccounts(
+        let accounts = self.orderedCodexVisibleAccountsForMenu(
             projection.visibleAccounts,
             snapshots: self.codexAccountSnapshots,
             activeVisibleAccountID: projection.activeVisibleAccountID)
@@ -717,28 +717,21 @@ extension UsageStore {
         return limited
     }
 
-    func limitedCodexVisibleAccounts(
+    /// Returns every visible Codex account in menu presentation order.
+    ///
+    /// Token-backed providers intentionally cap background snapshot work, but
+    /// the Codex stacked layout is the explicit "show all accounts" view. Do
+    /// not apply the token-account cap here or accounts disappear from both
+    /// hydration and rendering.
+    func orderedCodexVisibleAccountsForMenu(
         _ accounts: [CodexVisibleAccount],
         snapshots: [CodexAccountUsageSnapshot] = [],
         activeVisibleAccountID: String?) -> [CodexVisibleAccount]
     {
-        let accounts = CodexAccountPresentationOrdering.orderedAccounts(
+        CodexAccountPresentationOrdering.orderedAccounts(
             accounts,
             snapshots: snapshots,
             activeVisibleAccountID: activeVisibleAccountID)
-        let limit = Self.tokenAccountMenuSnapshotLimit
-        if accounts.count <= limit {
-            return accounts
-        }
-        var limited = Array(accounts.prefix(limit))
-        if let activeVisibleAccountID,
-           let active = accounts.first(where: { $0.id == activeVisibleAccountID }),
-           !limited.contains(where: { $0.id == activeVisibleAccountID })
-        {
-            limited.removeLast()
-            limited.append(active)
-        }
-        return limited
     }
 
     func fetchOutcome(
